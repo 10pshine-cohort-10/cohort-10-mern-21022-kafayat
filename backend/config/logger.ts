@@ -1,6 +1,8 @@
+import 'dotenv/config';
 import pino from 'pino';
+import type { Logger, LoggerOptions } from 'pino';
 
-const logger = pino({
+const options: LoggerOptions = {
     level: process.env.LOG_LEVEL || 'info',
 
     redact: {
@@ -20,6 +22,8 @@ const logger = pino({
             }
         }
         : undefined
-});
+};
+
+const logger: Logger = pino(options);
 
 export default logger;
