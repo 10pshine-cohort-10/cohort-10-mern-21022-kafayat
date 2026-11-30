@@ -20,12 +20,11 @@ app.get('/health', (req: Request, res: Response): void => {
 });
 
 // Start server
-app.listen(PORT, (error?: Error): void => {
-    if (error) {
-        logger.error({ err: error }, 'Failed to start server');
-        process.exitCode = 1;
-        return;
-    }
-
+const server = app.listen(PORT, (): void => {
     logger.info(`Server running on port ${PORT}`);
+});
+
+server.on('error', (error: Error): void => {
+    logger.error({ err: error }, 'Failed to start server');
+    process.exitCode = 1;
 });
