@@ -7,9 +7,15 @@ import { useNotes } from "../hooks/useNotes";
 import type { Note } from "../types/note";
 import "../styles/editor.css";
 
+interface EditorErrors {
+  title?: string;
+  content?: string;
+}
+
 function NoteEditor(): ReactElement {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+
   const { notes, addNote, updateNote } = useNotes();
 
   const existingNote: Note | undefined = notes.find(
@@ -24,17 +30,31 @@ function NoteEditor(): ReactElement {
     existingNote?.content ?? ""
   );
 
-  const [error, setError] = useState<string>("");
+  const [errors, setErrors] =
+    useState<EditorErrors>({});
+
+  const [saveError, setSaveError] =
+    useState<string>("");
+
+  const [isSaving, setIsSaving] =
+    useState<boolean>(false);
 
   const isEditing: boolean = Boolean(id);
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>): void {
+  async function handleSubmit(
+    event: FormEvent<HTMLFormElement>
+  ): Promise<void> {
     event.preventDefault();
-    setError("");
+
+    if (isSaving) {
+      return;
+    }
+
+    const validationErrors: EditorErrors = {};
 
     if (!title.trim()) {
-      setError("Please enter a note title.");
-      return;
+      validationErrors.title =
+        "Please enter a note title.";
     }
 
     const plainText: string =
@@ -43,17 +63,40 @@ function NoteEditor(): ReactElement {
         .body.textContent?.trim() ?? "";
 
     if (!plainText) {
-      setError("Please enter some note content.");
+      validationErrors.content =
+        "Please enter some note content.";
+    }
+
+    setErrors(validationErrors);
+
+    if (Object.keys(validationErrors).length > 0) {
       return;
     }
 
-    if (id) {
-      updateNote(id, title.trim(), content);
-    } else {
-      addNote(title.trim(), content);
-    }
+    setIsSaving(true);
 
-    navigate("/dashboard");
+    try {
+      const success: boolean = id
+        ? await updateNote(id, title.trim(), content)
+        : await addNote(title.trim(), content);
+
+      if (success) {
+        setSaveError("");
+        navigate("/dashboard");
+      } else {
+        setSaveError(
+          "Your changes have not been saved. Please retry."
+        );
+      }
+    } catch (error: unknown) {
+      console.error("Failed to save note:", error);
+
+      setSaveError(
+        "Your changes have not been saved. Please retry."
+      );
+    } finally {
+      setIsSaving(false);
+    }
   }
 
   if (isEditing && !existingNote) {
@@ -74,7 +117,10 @@ function NoteEditor(): ReactElement {
       <section className="editor-card">
         <h1>{isEditing ? "Edit Note" : "Create Note"}</h1>
 
-        <form onSubmit={handleSubmit}>
+        <form
+          noValidate
+          onSubmit={(event) => void handleSubmit(event)}
+        >
           <div className="editor-field">
             <label htmlFor="title">Title</label>
 
@@ -82,11 +128,27 @@ function NoteEditor(): ReactElement {
               id="title"
               type="text"
               value={title}
-              onChange={(event) => setTitle(event.target.value)}
+              onChange={(event) =>
+                setTitle(event.target.value)
+              }
               placeholder="Enter note title"
               maxLength={150}
               required
+              aria-invalid={Boolean(errors.title)}
+              aria-describedby={
+                errors.title ? "title-error" : undefined
+              }
             />
+
+            {errors.title && (
+              <p
+                id="title-error"
+                className="editor-error"
+                role="alert"
+              >
+                {errors.title}
+              </p>
+            )}
           </div>
 
           <div className="editor-field">
@@ -95,22 +157,51 @@ function NoteEditor(): ReactElement {
             <RichTextEditor
               content={content}
               onChange={setContent}
+              invalid={Boolean(errors.content)}
+              describedBy={
+                errors.content
+                  ? "content-error"
+                  : undefined
+              }
             />
+
+            {errors.content && (
+              <p
+                id="content-error"
+                className="editor-error"
+                role="alert"
+              >
+                {errors.content}
+              </p>
+            )}
           </div>
 
-          {error && (
+          {saveError && (
             <p className="editor-error" role="alert">
-              {error}
+              {saveError}
             </p>
           )}
 
           <div className="editor-actions">
-            <Link to="/dashboard" className="cancel-button">
+            <Link
+              to="/dashboard"
+              className="cancel-button"
+            >
               Cancel
             </Link>
 
-            <button type="submit" className="save-button">
-              {isEditing ? "Save Changes" : "Save Note"}
+            <button
+              type="submit"
+              className="save-button"
+              disabled={isSaving}
+            >
+              {isSaving
+                ? "Saving..."
+                : saveError
+                  ? "Retry Save"
+                  : isEditing
+                    ? "Save Changes"
+                    : "Save Note"}
             </button>
           </div>
         </form>

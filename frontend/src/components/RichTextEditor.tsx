@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import type { ReactElement } from "react";
 import { useEditor, EditorContent } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
@@ -5,26 +6,45 @@ import StarterKit from "@tiptap/starter-kit";
 interface RichTextEditorProps {
   content: string;
   onChange: (content: string) => void;
+  invalid?: boolean;
+  describedBy?: string;
 }
 
 function RichTextEditor({
   content,
   onChange,
+  invalid = false,
+  describedBy,
 }: RichTextEditorProps): ReactElement {
   const editor = useEditor({
     extensions: [StarterKit],
     content,
-    editorProps: {
-      attributes: {
-        "aria-label": "Note content",
-        role: "textbox",
-        "aria-multiline": "true",
-      },
-    },
     onUpdate: ({ editor }): void => {
       onChange(editor.getHTML());
     },
   });
+
+  useEffect((): void => {
+    if (!editor || editor.isDestroyed) {
+      return;
+    }
+
+    const attributes: Record<string, string> = {
+      "aria-label": "Note content",
+      role: "textbox",
+      "aria-multiline": "true",
+      "aria-required": "true",
+      "aria-invalid": String(invalid),
+    };
+
+    if (describedBy) {
+      attributes["aria-describedby"] = describedBy;
+    }
+
+    editor.setOptions({
+      editorProps: { attributes },
+    });
+  }, [editor, invalid, describedBy]);
 
   if (!editor) {
     return <p>Loading editor...</p>;

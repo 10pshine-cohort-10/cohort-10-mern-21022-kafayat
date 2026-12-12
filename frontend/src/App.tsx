@@ -4,6 +4,7 @@ import {
   Routes,
   Route,
   Navigate,
+  useParams,
 } from "react-router-dom";
 
 import Login from "./pages/Login";
@@ -12,6 +13,12 @@ import Dashboard from "./pages/Dashboard";
 import NoteEditor from "./pages/NoteEditor";
 import ThemeToggle from "./components/ThemeToggle";
 import NotesProvider from "./context/NotesProvider";
+
+function NoteEditorRoute(): ReactElement {
+  const { id } = useParams<{ id: string }>();
+
+  return <NoteEditor key={id ?? "new-note"} />;
+}
 
 function App(): ReactElement {
   return (
@@ -25,9 +32,15 @@ function App(): ReactElement {
             element={<Navigate to="/login" replace />}
           />
 
-          <Route path="/login" element={<Login />} />
+          <Route
+            path="/login"
+            element={<Login />}
+          />
 
-          <Route path="/signup" element={<Signup />} />
+          <Route
+            path="/signup"
+            element={<Signup />}
+          />
 
           <Route
             path="/dashboard"
@@ -36,12 +49,12 @@ function App(): ReactElement {
 
           <Route
             path="/notes/new"
-            element={<NoteEditor />}
+            element={<NoteEditorRoute />}
           />
 
           <Route
             path="/notes/:id/edit"
-            element={<NoteEditor />}
+            element={<NoteEditorRoute />}
           />
 
           <Route

@@ -3,53 +3,89 @@ import type { ReactElement, FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import "../styles/auth.css";
 
+type SignupField =
+  | "name"
+  | "email"
+  | "password"
+  | "confirmPassword";
+
+interface SignupError {
+  field: SignupField;
+  message: string;
+}
+
 function Signup(): ReactElement {
   const [name, setName] = useState<string>("");
   const [email, setEmail] = useState<string>("");
   const [password, setPassword] = useState<string>("");
-  const [confirmPassword, setConfirmPassword] = useState<string>("");
-  const [error, setError] = useState<string>("");
+
+  const [confirmPassword, setConfirmPassword] =
+    useState<string>("");
+
+  const [error, setError] =
+    useState<SignupError | null>(null);
 
   const navigate = useNavigate();
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>): void {
+  function handleSubmit(
+    event: FormEvent<HTMLFormElement>
+  ): void {
     event.preventDefault();
-    setError("");
-
-    if (!name.trim() || !email.trim() || !password || !confirmPassword) {
-      setError("Please fill in all fields.");
-      return;
-    }
+    setError(null);
 
     if (name.trim().length < 2) {
-      setError("Name must contain at least 2 characters.");
+      setError({
+        field: "name",
+        message: "Name must contain at least 2 characters.",
+      });
       return;
     }
 
-    const emailRegex: RegExp = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    const emailRegex: RegExp =
+      /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
     if (!emailRegex.test(email.trim())) {
-      setError("Please enter a valid email address.");
+      setError({
+        field: "email",
+        message: "Please enter a valid email address.",
+      });
       return;
     }
 
- const passwordRegex: RegExp =
-  /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9\s]).{8,}$/;
+    const passwordRegex: RegExp =
+      /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9\s]).{8,}$/;
 
-     if (!passwordRegex.test(password)) {
-  setError(
-    "Password must contain at least 8 characters, including an uppercase letter, a lowercase letter, a number, and a special character."
-  );
-  return;
-}
+    if (!passwordRegex.test(password)) {
+      setError({
+        field: "password",
+        message:
+          "Password must contain at least 8 characters, including uppercase, lowercase, number and special character.",
+      });
+      return;
+    }
 
     if (password !== confirmPassword) {
-      setError("Passwords do not match.");
+      setError({
+        field: "confirmPassword",
+        message: "Passwords do not match.",
+      });
       return;
     }
 
     // Temporary navigation until backend integration.
     navigate("/login");
+  }
+
+  function isInvalid(field: SignupField): boolean {
+    return error?.field === field;
+  }
+
+  function getErrorId(
+    field: SignupField
+  ): string | undefined {
+    return isInvalid(field)
+      ? "signup-error"
+      : undefined;
   }
 
   return (
@@ -61,17 +97,21 @@ function Signup(): ReactElement {
           Start organizing your notes today
         </p>
 
-        <form onSubmit={handleSubmit}>
+        <form noValidate onSubmit={handleSubmit}>
           <div className="form-group">
             <label htmlFor="name">Full name</label>
             <input
               id="name"
               type="text"
               value={name}
-              onChange={(event) => setName(event.target.value)}
+              onChange={(event) =>
+                setName(event.target.value)
+              }
               placeholder="Enter your full name"
               autoComplete="name"
               required
+              aria-invalid={isInvalid("name")}
+              aria-describedby={getErrorId("name")}
             />
           </div>
 
@@ -81,10 +121,14 @@ function Signup(): ReactElement {
               id="email"
               type="email"
               value={email}
-              onChange={(event) => setEmail(event.target.value)}
+              onChange={(event) =>
+                setEmail(event.target.value)
+              }
               placeholder="you@example.com"
               autoComplete="email"
               required
+              aria-invalid={isInvalid("email")}
+              aria-describedby={getErrorId("email")}
             />
           </div>
 
@@ -94,10 +138,14 @@ function Signup(): ReactElement {
               id="password"
               type="password"
               value={password}
-              onChange={(event) => setPassword(event.target.value)}
+              onChange={(event) =>
+                setPassword(event.target.value)
+              }
               placeholder="At least 8 characters"
               autoComplete="new-password"
               required
+              aria-invalid={isInvalid("password")}
+              aria-describedby={getErrorId("password")}
             />
           </div>
 
@@ -105,6 +153,7 @@ function Signup(): ReactElement {
             <label htmlFor="confirmPassword">
               Confirm password
             </label>
+
             <input
               id="confirmPassword"
               type="password"
@@ -115,12 +164,20 @@ function Signup(): ReactElement {
               placeholder="Re-enter your password"
               autoComplete="new-password"
               required
+              aria-invalid={isInvalid("confirmPassword")}
+              aria-describedby={
+                getErrorId("confirmPassword")
+              }
             />
           </div>
 
           {error && (
-            <p className="form-error" role="alert">
-              {error}
+            <p
+              id="signup-error"
+              className="form-error"
+              role="alert"
+            >
+              {error.message}
             </p>
           )}
 

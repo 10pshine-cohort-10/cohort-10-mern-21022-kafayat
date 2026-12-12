@@ -7,14 +7,34 @@ interface NoteCardProps {
   onDelete: (id: string) => void;
 }
 
+function extractPlainText(content: string): string {
+  const document: Document = new DOMParser()
+    .parseFromString(content, "text/html");
+
+  document.body
+    .querySelectorAll("br")
+    .forEach((element: Element): void => {
+      element.replaceWith(" ");
+    });
+
+  document.body
+    .querySelectorAll(
+      "p, div, li, h1, h2, h3, h4, h5, h6, blockquote, pre"
+    )
+    .forEach((element: Element): void => {
+      element.append(" ");
+    });
+
+  return (document.body.textContent ?? "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 function NoteCard({
   note,
   onDelete,
 }: NoteCardProps): ReactElement {
-  const plainText: string =
-    new DOMParser()
-      .parseFromString(note.content, "text/html")
-      .body.textContent ?? "";
+  const plainText: string = extractPlainText(note.content);
 
   return (
     <article className="note-card">

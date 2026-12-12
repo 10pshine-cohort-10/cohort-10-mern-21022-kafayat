@@ -3,13 +3,20 @@ import type { ReactElement } from "react";
 
 type Theme = "light" | "dark";
 
-function ThemeToggle(): ReactElement {
-  const [theme, setTheme] = useState<Theme>(() => {
+function loadTheme(): Theme {
+  try {
     const savedTheme: string | null =
       localStorage.getItem("theme");
 
     return savedTheme === "dark" ? "dark" : "light";
-  });
+  } catch (error: unknown) {
+    console.error("Failed to load theme:", error);
+    return "light";
+  }
+}
+
+function ThemeToggle(): ReactElement {
+  const [theme, setTheme] = useState<Theme>(loadTheme);
 
   useEffect((): void => {
     document.documentElement.setAttribute(
@@ -17,7 +24,11 @@ function ThemeToggle(): ReactElement {
       theme
     );
 
-    localStorage.setItem("theme", theme);
+    try {
+      localStorage.setItem("theme", theme);
+    } catch (error: unknown) {
+      console.error("Failed to save theme:", error);
+    }
   }, [theme]);
 
   function toggleTheme(): void {

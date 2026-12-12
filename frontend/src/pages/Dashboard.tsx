@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { ReactElement } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
@@ -7,24 +8,50 @@ import type { Note } from "../types/note";
 import "../styles/dashboard.css";
 
 function Dashboard(): ReactElement {
-  const { notes, deleteNote } = useNotes();
+  const { notes, deleteNote, persistenceError } = useNotes();
+
+  const [pendingDeleteId, setPendingDeleteId] =
+    useState<string | null>(null);
+
+  const [isDeleting, setIsDeleting] =
+    useState<boolean>(false);
 
   const navigate = useNavigate();
 
+  async function performDelete(id: string): Promise<void> {
+    setIsDeleting(true);
+
+    try {
+      const success: boolean = await deleteNote(id);
+
+      if (success) {
+        setPendingDeleteId(null);
+      } else {
+        setPendingDeleteId(id);
+      }
+    } catch (error: unknown) {
+      console.error("Failed to delete note:", error);
+      setPendingDeleteId(id);
+    } finally {
+      setIsDeleting(false);
+    }
+  }
+
   function handleDelete(id: string): void {
+    if (isDeleting) {
+      return;
+    }
+
     const confirmed: boolean = window.confirm(
       "Are you sure you want to delete this note?"
     );
 
-    if (!confirmed) {
-      return;
+    if (confirmed) {
+      void performDelete(id);
     }
-
-    deleteNote(id);
   }
 
   function handleLogout(): void {
-    // Temporary logout until authentication integration.
     navigate("/login", { replace: true });
   }
 
@@ -53,6 +80,28 @@ function Dashboard(): ReactElement {
             + New Note
           </Link>
         </div>
+
+        {(persistenceError || pendingDeleteId !== null) && (
+          <div className="form-error" role="alert">
+            <p>
+              {persistenceError ??
+                "Unable to delete the note. Please try again."}
+            </p>
+
+            {pendingDeleteId !== null && (
+              <button
+                type="button"
+                className="delete-button"
+                disabled={isDeleting}
+                onClick={() =>
+                  void performDelete(pendingDeleteId)
+                }
+              >
+                {isDeleting ? "Deleting..." : "Retry deletion"}
+              </button>
+            )}
+          </div>
+        )}
 
         {notes.length === 0 ? (
           <div className="empty-state">
