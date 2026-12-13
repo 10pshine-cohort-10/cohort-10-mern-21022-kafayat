@@ -8,13 +8,26 @@ import type { Note } from "../types/note";
 import "../styles/dashboard.css";
 
 function Dashboard(): ReactElement {
-  const { notes, deleteNote, persistenceError } = useNotes();
+  const {
+    notes,
+    deleteNote,
+    storageError,
+    persistenceError,
+    canResetStorage,
+    resetStorage,
+  } = useNotes();
 
   const [pendingDeleteId, setPendingDeleteId] =
     useState<string | null>(null);
 
   const [isDeleting, setIsDeleting] =
     useState<boolean>(false);
+
+  const [isResetting, setIsResetting] =
+    useState<boolean>(false);
+
+  const [resetError, setResetError] =
+    useState<string | null>(null);
 
   const navigate = useNavigate();
 
@@ -24,11 +37,7 @@ function Dashboard(): ReactElement {
     try {
       const success: boolean = await deleteNote(id);
 
-      if (success) {
-        setPendingDeleteId(null);
-      } else {
-        setPendingDeleteId(id);
-      }
+      setPendingDeleteId(success ? null : id);
     } catch (error: unknown) {
       console.error("Failed to delete note:", error);
       setPendingDeleteId(id);
@@ -38,7 +47,7 @@ function Dashboard(): ReactElement {
   }
 
   function handleDelete(id: string): void {
-    if (isDeleting) {
+    if (isDeleting || isResetting || storageError) {
       return;
     }
 
@@ -48,6 +57,43 @@ function Dashboard(): ReactElement {
 
     if (confirmed) {
       void performDelete(id);
+    }
+  }
+
+  async function handleReset(): Promise<void> {
+    if (isResetting || isDeleting) {
+      return;
+    }
+
+    const confirmed: boolean = window.confirm(
+      "Reset invalid notes storage? Corrupted stored data will be permanently discarded."
+    );
+
+    if (!confirmed) {
+      return;
+    }
+
+    setIsResetting(true);
+    setResetError(null);
+
+    try {
+      const success: boolean = await resetStorage();
+
+      if (success) {
+        setResetError(null);
+      } else {
+        setResetError(
+          "Unable to reset storage. Please try again."
+        );
+      }
+    } catch (error: unknown) {
+      console.error("Failed to reset storage:", error);
+
+      setResetError(
+        "Unable to reset storage. Please try again."
+      );
+    } finally {
+      setIsResetting(false);
     }
   }
 
@@ -76,10 +122,36 @@ function Dashboard(): ReactElement {
             <p>Organize your thoughts and ideas.</p>
           </div>
 
-          <Link to="/notes/new" className="new-note-button">
-            + New Note
-          </Link>
+          {!storageError && (
+            <Link
+              to="/notes/new"
+              className="new-note-button"
+            >
+              + New Note
+            </Link>
+          )}
         </div>
+
+        {storageError && (
+          <div className="form-error" role="alert">
+            <p>{storageError}</p>
+
+            {canResetStorage && (
+              <button
+                type="button"
+                className="delete-button"
+                disabled={isResetting || isDeleting}
+                onClick={() => void handleReset()}
+              >
+                {isResetting
+                  ? "Resetting..."
+                  : "Reset Notes Storage"}
+              </button>
+            )}
+
+            {resetError && <p>{resetError}</p>}
+          </div>
+        )}
 
         {(persistenceError || pendingDeleteId !== null) && (
           <div className="form-error" role="alert">
@@ -88,40 +160,47 @@ function Dashboard(): ReactElement {
                 "Unable to delete the note. Please try again."}
             </p>
 
-            {pendingDeleteId !== null && (
+            {pendingDeleteId !== null && !storageError && (
               <button
                 type="button"
                 className="delete-button"
-                disabled={isDeleting}
+                disabled={isDeleting || isResetting}
                 onClick={() =>
                   void performDelete(pendingDeleteId)
                 }
               >
-                {isDeleting ? "Deleting..." : "Retry deletion"}
+                {isDeleting
+                  ? "Deleting..."
+                  : "Retry deletion"}
               </button>
             )}
           </div>
         )}
 
-        {notes.length === 0 ? (
-          <div className="empty-state">
-            <h2>No notes yet</h2>
-            <p>Create your first note to get started.</p>
+        {!storageError && (
+          notes.length === 0 ? (
+            <div className="empty-state">
+              <h2>No notes yet</h2>
+              <p>Create your first note to get started.</p>
 
-            <Link to="/notes/new" className="new-note-button">
-              Create Note
-            </Link>
-          </div>
-        ) : (
-          <div className="notes-grid">
-            {notes.map((note: Note) => (
-              <NoteCard
-                key={note.id}
-                note={note}
-                onDelete={handleDelete}
-              />
-            ))}
-          </div>
+              <Link
+                to="/notes/new"
+                className="new-note-button"
+              >
+                Create Note
+              </Link>
+            </div>
+          ) : (
+            <div className="notes-grid">
+              {notes.map((note: Note) => (
+                <NoteCard
+                  key={note.id}
+                  note={note}
+                  onDelete={handleDelete}
+                />
+              ))}
+            </div>
+          )
         )}
       </section>
     </main>

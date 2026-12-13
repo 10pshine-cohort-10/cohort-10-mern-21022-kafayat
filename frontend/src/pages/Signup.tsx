@@ -44,7 +44,16 @@ function Signup(): ReactElement {
     const emailRegex: RegExp =
       /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-    if (!emailRegex.test(email.trim())) {
+    const emailInput =
+      event.currentTarget.querySelector<HTMLInputElement>(
+        "#email"
+      );
+
+    if (
+      !emailInput ||
+      !emailInput.validity.valid ||
+      !emailRegex.test(email.trim())
+    ) {
       setError({
         field: "email",
         message: "Please enter a valid email address.",
@@ -100,6 +109,7 @@ function Signup(): ReactElement {
         <form noValidate onSubmit={handleSubmit}>
           <div className="form-group">
             <label htmlFor="name">Full name</label>
+
             <input
               id="name"
               type="text"
@@ -117,6 +127,7 @@ function Signup(): ReactElement {
 
           <div className="form-group">
             <label htmlFor="email">Email address</label>
+
             <input
               id="email"
               type="email"
@@ -134,6 +145,7 @@ function Signup(): ReactElement {
 
           <div className="form-group">
             <label htmlFor="password">Password</label>
+
             <input
               id="password"
               type="password"

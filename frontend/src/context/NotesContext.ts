@@ -3,7 +3,10 @@ import type { Note } from "../types/note";
 
 export interface NotesContextType {
   notes: Note[];
+  storageError: string | null;
   persistenceError: string | null;
+  canResetStorage: boolean;
+  resetStorage: () => Promise<boolean>;
   addNote: (title: string, content: string) => Promise<boolean>;
   updateNote: (
     id: string,

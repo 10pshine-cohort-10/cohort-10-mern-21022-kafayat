@@ -8,6 +8,7 @@ interface RichTextEditorProps {
   onChange: (content: string) => void;
   invalid?: boolean;
   describedBy?: string;
+  disabled?: boolean;
 }
 
 function RichTextEditor({
@@ -15,10 +16,12 @@ function RichTextEditor({
   onChange,
   invalid = false,
   describedBy,
+  disabled = false,
 }: RichTextEditorProps): ReactElement {
   const editor = useEditor({
     extensions: [StarterKit],
     content,
+    editable: !disabled,
     onUpdate: ({ editor }): void => {
       onChange(editor.getHTML());
     },
@@ -35,6 +38,7 @@ function RichTextEditor({
       "aria-multiline": "true",
       "aria-required": "true",
       "aria-invalid": String(invalid),
+      "aria-readonly": String(disabled),
     };
 
     if (describedBy) {
@@ -44,7 +48,15 @@ function RichTextEditor({
     editor.setOptions({
       editorProps: { attributes },
     });
-  }, [editor, invalid, describedBy]);
+  }, [editor, invalid, describedBy, disabled]);
+
+  useEffect((): void => {
+    if (!editor || editor.isDestroyed) {
+      return;
+    }
+
+    editor.setEditable(!disabled, false);
+  }, [editor, disabled]);
 
   if (!editor) {
     return <p>Loading editor...</p>;
@@ -55,6 +67,7 @@ function RichTextEditor({
       <div className="editor-toolbar">
         <button
           type="button"
+          disabled={disabled}
           onClick={() =>
             editor.chain().focus().toggleBold().run()
           }
@@ -64,6 +77,7 @@ function RichTextEditor({
 
         <button
           type="button"
+          disabled={disabled}
           onClick={() =>
             editor.chain().focus().toggleItalic().run()
           }
@@ -73,6 +87,7 @@ function RichTextEditor({
 
         <button
           type="button"
+          disabled={disabled}
           onClick={() =>
             editor.chain().focus().toggleStrike().run()
           }
@@ -82,6 +97,7 @@ function RichTextEditor({
 
         <button
           type="button"
+          disabled={disabled}
           onClick={() =>
             editor.chain().focus().toggleHeading({ level: 1 }).run()
           }
@@ -91,6 +107,7 @@ function RichTextEditor({
 
         <button
           type="button"
+          disabled={disabled}
           onClick={() =>
             editor.chain().focus().toggleHeading({ level: 2 }).run()
           }
@@ -100,6 +117,7 @@ function RichTextEditor({
 
         <button
           type="button"
+          disabled={disabled}
           onClick={() =>
             editor.chain().focus().toggleBulletList().run()
           }
@@ -109,6 +127,7 @@ function RichTextEditor({
 
         <button
           type="button"
+          disabled={disabled}
           onClick={() =>
             editor.chain().focus().toggleOrderedList().run()
           }
@@ -118,6 +137,7 @@ function RichTextEditor({
 
         <button
           type="button"
+          disabled={disabled}
           onClick={() =>
             editor.chain().focus().undo().run()
           }
@@ -127,6 +147,7 @@ function RichTextEditor({
 
         <button
           type="button"
+          disabled={disabled}
           onClick={() =>
             editor.chain().focus().redo().run()
           }

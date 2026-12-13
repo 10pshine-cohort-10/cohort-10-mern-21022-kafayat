@@ -110,7 +110,16 @@ function NoteEditor(): ReactElement {
 
   return (
     <main className="editor-container">
-      <Link to="/dashboard" className="back-link">
+      <Link
+        to="/dashboard"
+        className="back-link"
+        aria-disabled={isSaving}
+        onClick={(event) => {
+          if (isSaving) {
+            event.preventDefault();
+          }
+        }}
+      >
         ← Back to Dashboard
       </Link>
 
@@ -119,6 +128,7 @@ function NoteEditor(): ReactElement {
 
         <form
           noValidate
+          aria-busy={isSaving}
           onSubmit={(event) => void handleSubmit(event)}
         >
           <div className="editor-field">
@@ -134,6 +144,7 @@ function NoteEditor(): ReactElement {
               placeholder="Enter note title"
               maxLength={150}
               required
+              disabled={isSaving}
               aria-invalid={Boolean(errors.title)}
               aria-describedby={
                 errors.title ? "title-error" : undefined
@@ -157,6 +168,7 @@ function NoteEditor(): ReactElement {
             <RichTextEditor
               content={content}
               onChange={setContent}
+              disabled={isSaving}
               invalid={Boolean(errors.content)}
               describedBy={
                 errors.content
@@ -186,6 +198,12 @@ function NoteEditor(): ReactElement {
             <Link
               to="/dashboard"
               className="cancel-button"
+              aria-disabled={isSaving}
+              onClick={(event) => {
+                if (isSaving) {
+                  event.preventDefault();
+                }
+              }}
             >
               Cancel
             </Link>
