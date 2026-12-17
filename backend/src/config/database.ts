@@ -31,6 +31,7 @@ const pool: Pool = new Pool({
   max: 10,
   idleTimeoutMillis: 30000,
   connectionTimeoutMillis: 5000,
+  query_timeout: 5000,
 });
 
 pool.on("error", (error: Error): void => {
