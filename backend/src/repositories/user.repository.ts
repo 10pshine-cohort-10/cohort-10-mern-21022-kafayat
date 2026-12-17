@@ -1,0 +1,58 @@
+import pool from "../config/database";
+
+import {
+  User,
+  UserWithPassword,
+  CreateUserInput,
+} from "../types/user";
+
+export async function findUserByEmail(
+  email: string
+): Promise<UserWithPassword | null> {
+  const result = await pool.query<UserWithPassword>(
+    `SELECT id, name, email, password_hash,
+            created_at, updated_at
+     FROM public.users
+     WHERE email = $1`,
+    [email]
+  );
+
+  return result.rows[0] ?? null;
+}
+
+export async function findUserById(
+  id: number
+): Promise<User | null> {
+  const result = await pool.query<User>(
+    `SELECT id, name, email, created_at, updated_at
+     FROM public.users
+     WHERE id = $1`,
+    [id]
+  );
+
+  return result.rows[0] ?? null;
+}
+
+export async function createUser(
+  input: CreateUserInput
+): Promise<User> {
+  const result = await pool.query<User>(
+    `INSERT INTO public.users
+       (name, email, password_hash)
+     VALUES ($1, $2, $3)
+     RETURNING id, name, email, created_at, updated_at`,
+    [
+      input.name,
+      input.email,
+      input.passwordHash,
+    ]
+  );
+
+  const user = result.rows[0];
+
+  if (!user) {
+    throw new Error("User creation returned no record.");
+  }
+
+  return user;
+}
