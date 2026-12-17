@@ -132,6 +132,8 @@ The migration creates:
 The schema enforces unique email addresses, valid note ownership, and cascading deletion.
 
 Apply the initial migration only once to a newly created database.
+Apply migration 002 once, using the migration role, before starting the updated authentication backend.
+psql -h localhost -p 5432 -U notes_app_migrator -d internship_notes_app -v ON_ERROR_STOP=1 -f migrations/002_add_user_identity.sql
 
 ### 4. Grant runtime permissions
 
@@ -217,14 +219,26 @@ Requests exceeding these limits receive HTTP 429.
 The current implementation uses an in-memory rate-limit store suitable for single-process development. Counters reset when the application restarts.
 
 Multi-instance deployments should configure a shared rate-limit store or appropriate trusted ingress controls. Reverse-proxy deployments must configure trusted proxy handling correctly before relying on client-IP rate limiting.
+TRUST_PROXY_HOPS defaults to 0 for direct connections. Configure it only when the deployment topology guarantees the expected number of trusted proxy hops and prevents clients from bypassing trusted proxies or spoofing forwarding headers.
 
+Incorrect proxy trust can cause shared rate-limit quotas or allow clients to spoof their source IP.
 ### JWT identity continuity
 
-JWT subjects contain database user IDs.
+JWT subjects contain randomly generated authentication UUIDs rather than integer database IDs.
 
-Before serving traffic against a replacement, restored, or recreated database where user IDs may have been reassigned, generate a new JWT signing secret and update all token-verifying application instances.
+Authentication middleware resolves the UUID to an existing user before granting access. Integer IDs remain in use for database relationships.
 
-This invalidates tokens issued against the previous identity mapping and prevents old tokens from authenticating as different accounts.
+Reassigning an integer ID to another account does not transfer the previous account's authentication UUID.
+
+Authentication UUIDs must not be reassigned between accounts. Signing-key rotation remains necessary when restoring compromised authentication state or invalidating existing sessions.
+
+Legacy integer-subject tokens are rejected by the updated backend, requiring users to log in again.
+
+### Email ownership verification
+
+Signup validates email format but does not verify mailbox ownership.
+
+Email verification and account recovery are not currently implemented and remain future security enhancements.
 
 ### Account enumeration
 

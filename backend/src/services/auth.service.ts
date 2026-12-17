@@ -34,10 +34,10 @@ interface LoginResult {
   token: string;
 }
 
-function generateToken(userId: number): string {
+function generateToken(authId: string): string {
   return jwt.sign({}, JWT_SECRET, {
     algorithm: "HS256",
-    subject: String(userId),
+    subject: authId,
     issuer: JWT_ISSUER,
     audience: JWT_AUDIENCE,
     expiresIn: JWT_EXPIRY_SECONDS,
@@ -114,7 +114,7 @@ export async function login(
 
     return {
       user: publicUser,
-      token: generateToken(user.id),
+      token: generateToken(user.auth_id),
     };
   } catch (error: unknown) {
     throw error;

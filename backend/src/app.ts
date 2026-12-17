@@ -15,6 +15,7 @@ import type {
 } from "pino-std-serializers";
 
 import logger from "./config/logger";
+import { TRUST_PROXY_HOPS } from "./config/proxy";
 import authRoutes from "./routes/auth.routes";
 import { AppError } from "./utils/app-error";
 
@@ -30,6 +31,8 @@ const frontendUrl: string =
   "http://localhost:5173";
 
 app.disable("x-powered-by");
+
+app.set("trust proxy", TRUST_PROXY_HOPS);
 
 app.use(
   pinoHttp({
@@ -75,7 +78,10 @@ app.use(
       origin !== frontendUrl
     ) {
       next(
-        new AppError("Request origin is not allowed.", 403)
+        new AppError(
+          "Request origin is not allowed.",
+          403
+        )
       );
       return;
     }
