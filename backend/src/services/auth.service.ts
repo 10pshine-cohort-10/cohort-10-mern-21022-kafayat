@@ -47,18 +47,23 @@ function generateToken(userId: number): string {
 export async function signup(
   input: SignupInput
 ): Promise<User> {
-  const existingUser = await findUserByEmail(input.email);
-
-  if (existingUser) {
-    throw new AppError("Email is already registered.", 409);
-  }
-
-  const passwordHash: string = await bcrypt.hash(
-    input.password,
-    SALT_ROUNDS
-  );
-
   try {
+    const existingUser = await findUserByEmail(
+      input.email
+    );
+
+    if (existingUser) {
+      throw new AppError(
+        "Email is already registered.",
+        409
+      );
+    }
+
+    const passwordHash: string = await bcrypt.hash(
+      input.password,
+      SALT_ROUNDS
+    );
+
     return await createUser({
       name: input.name,
       email: input.email,
@@ -84,42 +89,50 @@ export async function signup(
 export async function login(
   input: LoginInput
 ): Promise<LoginResult> {
-  const user = await findUserByEmail(input.email);
+  try {
+    const user = await findUserByEmail(input.email);
 
-  const validPassword: boolean = await bcrypt.compare(
-    input.password,
-    user?.password_hash ?? dummyHash
-  );
-
-  if (!user || !validPassword) {
-    throw new AppError(
-      "Invalid email or password.",
-      401
+    const validPassword: boolean = await bcrypt.compare(
+      input.password,
+      user?.password_hash ?? dummyHash
     );
+
+    if (!user || !validPassword) {
+      throw new AppError(
+        "Invalid email or password.",
+        401
+      );
+    }
+
+    const publicUser: User = {
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      created_at: user.created_at,
+      updated_at: user.updated_at,
+    };
+
+    return {
+      user: publicUser,
+      token: generateToken(user.id),
+    };
+  } catch (error: unknown) {
+    throw error;
   }
-
-  const publicUser: User = {
-    id: user.id,
-    name: user.name,
-    email: user.email,
-    created_at: user.created_at,
-    updated_at: user.updated_at,
-  };
-
-  return {
-    user: publicUser,
-    token: generateToken(user.id),
-  };
 }
 
 export async function getCurrentUser(
   userId: number
 ): Promise<User> {
-  const user = await findUserById(userId);
+  try {
+    const user = await findUserById(userId);
 
-  if (!user) {
-    throw new AppError("User not found.", 404);
+    if (!user) {
+      throw new AppError("User not found.", 404);
+    }
+
+    return user;
+  } catch (error: unknown) {
+    throw error;
   }
-
-  return user;
 }

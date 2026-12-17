@@ -61,15 +61,30 @@ export function errorHandler(
   if (
     typeof error === "object" &&
     error !== null &&
-    "status" in error &&
-    error.status === 413
+    "status" in error
   ) {
-    res.status(413).json({
-      success: false,
-      message: "Request body is too large.",
-    });
+    if (error.status === 413) {
+      res.status(413).json({
+        success: false,
+        message: "Request body is too large.",
+      });
 
-    return;
+      return;
+    }
+
+    if (error.status === 415) {
+      requestLogger.warn(
+        { statusCode: 415 },
+        "Unsupported request media type or encoding"
+      );
+
+      res.status(415).json({
+        success: false,
+        message: "Unsupported media type or encoding.",
+      });
+
+      return;
+    }
   }
 
   requestLogger.error(

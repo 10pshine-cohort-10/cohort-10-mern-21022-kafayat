@@ -9,6 +9,11 @@ import cors from "cors";
 import cookieParser from "cookie-parser";
 import pinoHttp from "pino-http";
 
+import type {
+  SerializedRequest,
+  SerializedResponse,
+} from "pino-std-serializers";
+
 import logger from "./config/logger";
 import authRoutes from "./routes/auth.routes";
 import { AppError } from "./utils/app-error";
@@ -29,13 +34,14 @@ app.disable("x-powered-by");
 app.use(
   pinoHttp({
     logger,
+    wrapSerializers: true,
     serializers: {
-      req: (req) => ({
+      req: (req: SerializedRequest) => ({
         id: req.id,
         method: req.method,
         url: req.url?.split("?")[0],
       }),
-      res: (res) => ({
+      res: (res: SerializedResponse) => ({
         statusCode: res.statusCode,
       }),
     },
@@ -71,7 +77,6 @@ app.use(
       next(
         new AppError("Request origin is not allowed.", 403)
       );
-
       return;
     }
 
@@ -80,7 +85,6 @@ app.use(
 );
 
 app.use(express.json({ limit: "1mb" }));
-
 app.use(cookieParser());
 
 app.get(

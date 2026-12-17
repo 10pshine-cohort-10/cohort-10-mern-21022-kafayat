@@ -1,4 +1,8 @@
-﻿import { Request, Response } from "express";
+﻿import {
+  Request,
+  Response,
+  NextFunction,
+} from "express";
 
 import * as authService from "../services/auth.service";
 
@@ -17,47 +21,55 @@ import { AppError } from "../utils/app-error";
 
 export async function signup(
   req: Request,
-  res: Response
+  res: Response,
+  next: NextFunction
 ): Promise<void> {
-  const input: SignupInput = req.body;
+  try {
+    const input: SignupInput = req.body;
+    const user = await authService.signup(input);
 
-  const user = await authService.signup(input);
+    req.log.info(
+      { userId: user.id },
+      "User registered"
+    );
 
-  req.log.info(
-    { userId: user.id },
-    "User registered"
-  );
-
-  res.status(201).json({
-    success: true,
-    message: "Account created successfully.",
-    data: user,
-  });
+    res.status(201).json({
+      success: true,
+      message: "Account created successfully.",
+      data: user,
+    });
+  } catch (error: unknown) {
+    next(error);
+  }
 }
 
 export async function login(
   req: Request,
-  res: Response
+  res: Response,
+  next: NextFunction
 ): Promise<void> {
-  const input: LoginInput = req.body;
+  try {
+    const input: LoginInput = req.body;
+    const result = await authService.login(input);
 
-  const result = await authService.login(input);
+    res.cookie(AUTH_COOKIE_NAME, result.token, {
+      ...authCookieOptions,
+      maxAge: JWT_EXPIRY_SECONDS * 1000,
+    });
 
-  res.cookie(AUTH_COOKIE_NAME, result.token, {
-    ...authCookieOptions,
-    maxAge: JWT_EXPIRY_SECONDS * 1000,
-  });
+    req.log.info(
+      { userId: result.user.id },
+      "User logged in"
+    );
 
-  req.log.info(
-    { userId: result.user.id },
-    "User logged in"
-  );
-
-  res.status(200).json({
-    success: true,
-    message: "Login successful.",
-    data: result.user,
-  });
+    res.status(200).json({
+      success: true,
+      message: "Login successful.",
+      data: result.user,
+    });
+  } catch (error: unknown) {
+    next(error);
+  }
 }
 
 export function logout(
@@ -69,7 +81,9 @@ export function logout(
     authCookieOptions
   );
 
-  req.log.info("Logout requested; session cookie cleared");
+  req.log.info(
+    "Logout requested; session cookie cleared"
+  );
 
   res.status(200).json({
     success: true,
@@ -79,21 +93,26 @@ export function logout(
 
 export async function getMe(
   req: Request,
-  res: Response
+  res: Response,
+  next: NextFunction
 ): Promise<void> {
-  if (!req.user) {
-    throw new AppError(
-      "Authentication required.",
-      401
+  try {
+    if (!req.user) {
+      throw new AppError(
+        "Authentication required.",
+        401
+      );
+    }
+
+    const user = await authService.getCurrentUser(
+      req.user.id
     );
+
+    res.status(200).json({
+      success: true,
+      data: user,
+    });
+  } catch (error: unknown) {
+    next(error);
   }
-
-  const user = await authService.getCurrentUser(
-    req.user.id
-  );
-
-  res.status(200).json({
-    success: true,
-    data: user,
-  });
 }
