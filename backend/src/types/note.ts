@@ -1,3 +1,4 @@
+
 export interface Note {
   id: number;
   user_id: number;
@@ -15,4 +16,18 @@ export interface CreateNoteInput {
 export interface UpdateNoteInput {
   title: string;
   content: string;
+}
+
+export interface NotesPagination {
+  page: number;
+  limit: number;
+}
+
+export interface NotesPage {
+  notes: Note[];
+  pagination: {
+    page: number;
+    limit: number;
+    hasMore: boolean;
+  };
 }

@@ -1,3 +1,4 @@
+
 import sanitizeHtml from "sanitize-html";
 
 import * as noteRepository from "../repositories/note.repository";
@@ -7,6 +8,8 @@ import type {
   Note,
   CreateNoteInput,
   UpdateNoteInput,
+  NotesPagination,
+  NotesPage,
 } from "../types/note";
 
 function sanitizeContent(content: string): string {
@@ -50,38 +53,54 @@ export async function createNote(
   authId: string,
   input: CreateNoteInput
 ): Promise<Note> {
-  const note = await noteRepository.createNote(authId, {
-    title: input.title,
-    content: sanitizeContent(input.content),
-  });
+  try {
+    const note = await noteRepository.createNote(authId, {
+      title: input.title,
+      content: sanitizeContent(input.content),
+    });
 
-  if (!note) {
-    throw new AppError("Authentication required.", 401);
+    if (!note) {
+      throw new AppError("Authentication required.", 401);
+    }
+
+    return note;
+  } catch (error: unknown) {
+    throw error;
   }
-
-  return note;
 }
 
 export async function getNotes(
-  authId: string
-): Promise<Note[]> {
-  return noteRepository.findNotesByAuthId(authId);
+  authId: string,
+  pagination: NotesPagination
+): Promise<NotesPage> {
+  try {
+    return await noteRepository.findNotesByAuthId(
+      authId,
+      pagination
+    );
+  } catch (error: unknown) {
+    throw error;
+  }
 }
 
 export async function getNoteById(
   noteId: number,
   authId: string
 ): Promise<Note> {
-  const note = await noteRepository.findNoteById(
-    noteId,
-    authId
-  );
+  try {
+    const note = await noteRepository.findNoteById(
+      noteId,
+      authId
+    );
 
-  if (!note) {
-    throw new AppError("Note not found.", 404);
+    if (!note) {
+      throw new AppError("Note not found.", 404);
+    }
+
+    return note;
+  } catch (error: unknown) {
+    throw error;
   }
-
-  return note;
 }
 
 export async function updateNote(
@@ -89,32 +108,40 @@ export async function updateNote(
   authId: string,
   input: UpdateNoteInput
 ): Promise<Note> {
-  const note = await noteRepository.updateNote(
-    noteId,
-    authId,
-    {
-      title: input.title,
-      content: sanitizeContent(input.content),
+  try {
+    const note = await noteRepository.updateNote(
+      noteId,
+      authId,
+      {
+        title: input.title,
+        content: sanitizeContent(input.content),
+      }
+    );
+
+    if (!note) {
+      throw new AppError("Note not found.", 404);
     }
-  );
 
-  if (!note) {
-    throw new AppError("Note not found.", 404);
+    return note;
+  } catch (error: unknown) {
+    throw error;
   }
-
-  return note;
 }
 
 export async function deleteNote(
   noteId: number,
   authId: string
 ): Promise<void> {
-  const deleted = await noteRepository.deleteNote(
-    noteId,
-    authId
-  );
+  try {
+    const deleted = await noteRepository.deleteNote(
+      noteId,
+      authId
+    );
 
-  if (!deleted) {
-    throw new AppError("Note not found.", 404);
+    if (!deleted) {
+      throw new AppError("Note not found.", 404);
+    }
+  } catch (error: unknown) {
+    throw error;
   }
 }
