@@ -17,6 +17,7 @@ interface ApiResponse<T> {
   success: boolean;
   message?: string;
   data?: T;
+  pagination?: { page: number; limit: number; hasMore: boolean };
   errors?: { field: string; message: string }[];
 }
 

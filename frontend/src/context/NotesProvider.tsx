@@ -193,8 +193,11 @@ function NotesProvider({
       } catch (error: unknown) {
         if (
           error instanceof ApiError &&
-          [400, 401, 403, 410, 413, 415, 422]
-            .includes(error.status)
+          (
+            [400, 401, 403, 410, 413, 415, 422].includes(error.status) ||
+            (error.status === 409 &&
+              error.message === "Maximum of 100 notes per account reached.")
+          )
         ) {
           creationAttempt.current = null;
 

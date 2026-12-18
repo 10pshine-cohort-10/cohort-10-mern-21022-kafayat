@@ -132,8 +132,12 @@ The migration creates:
 The schema enforces unique email addresses, valid note ownership, and cascading deletion.
 
 Apply the initial migration only once to a newly created database.
-Apply migration 002 once, using the migration role, before starting the updated authentication backend.
+Apply the remaining migrations once in order before starting the backend.
+```bash
 psql -h localhost -p 5432 -U notes_app_migrator -d internship_notes_app -v ON_ERROR_STOP=1 -f migrations/002_add_user_identity.sql
+psql -h localhost -p 5432 -U notes_app_migrator -d internship_notes_app -v ON_ERROR_STOP=1 -f migrations/003_note_idempotency.sql
+psql -h localhost -p 5432 -U notes_app_migrator -d internship_notes_app -v ON_ERROR_STOP=1 -f migrations/004_minimize_idempotency_data.sql
+```
 
 ### 4. Grant runtime permissions
 
@@ -198,12 +202,65 @@ The frontend runs on http://localhost:5173 by default.
 | --- | --- | --- |
 | POST | /api/auth/signup | No |
 | POST | /api/auth/login | No |
-| POST | /api/auth/logout | No |
+| POST | /api/auth/logout | Yes |
 | GET | /api/auth/me | Yes |
 
 Passwords are hashed using bcrypt before storage.
 
 Successful login sets an HttpOnly authentication cookie containing a signed JWT. Authentication tokens expire after one hour.
+
+
+## Notes API
+
+All Notes endpoints require authentication.
+
+| Method | Endpoint | Description |
+| --- | --- | --- |
+| POST | /api/notes | Create a note |
+| GET | /api/notes | List notes with pagination |
+| GET | /api/notes/:id | Retrieve a note |
+| PUT | /api/notes/:id | Update a note |
+| DELETE | /api/notes/:id | Delete a note |
+
+### Resource limits
+
+- Maximum 100 notes per account.
+- Maximum 255 characters per note title.
+- Maximum 100,000 input characters per note body.
+- Default page size: 20 notes.
+- Maximum page size: 50 notes.
+- Valid page numbers: 1 through 1000.
+- NUL characters are rejected in titles and content.
+
+Example:
+
+`GET /api/notes?page=1&limit=20`
+
+The response contains a notes array in `data` and
+pagination metadata in `pagination`, including `page`,
+`limit`, and `hasMore`.
+
+Invalid pagination parameters return HTTP 400.
+Creation beyond the account quota returns HTTP 409.
+
+Note creation uses a PostgreSQL transaction and an
+account-row lock to serialize concurrent creation
+requests for the same account.
+
+Existing accounts above the quota retain their notes
+but cannot create additional notes until their
+collection falls below the limit.
+
+The quota applies to application-mediated creation.
+Offset pagination may shift when notes are concurrently
+created, updated, or deleted.
+
+These limits reduce per-account resource consumption
+but do not replace production request throttling,
+monitoring, or infrastructure capacity controls.
+
+The frontend retrieves successive pages and deduplicates note IDs.
+Idempotent replays are resolved before checking the creation quota.
 
 ## Security and Deployment Considerations
 
@@ -309,6 +366,7 @@ Dependent feature branches may be developed before preceding pull requests are m
 - Protected frontend routes and session restoration.
 - UUID-based account and session protection.
 - Idempotent note creation and in-session save recovery.
+- Per-account note quota and paginated retrieval.
 
 ### Planned
 

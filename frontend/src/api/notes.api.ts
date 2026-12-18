@@ -1,4 +1,4 @@
-import { apiRequest, requireData } from "./client";
+import { ApiError, apiRequest, requireData } from "./client";
 import type { Note } from "../types/note";
 
 interface BackendNote {
@@ -30,15 +30,36 @@ export async function getNotes(
   authId: string,
   signal?: AbortSignal
 ): Promise<Note[]> {
-  const response = await apiRequest<BackendNote[]>(
-    "/notes",
-    {
-      headers: accountHeaders(authId),
-      signal,
-    }
-  );
+  const notes = new Map<string, Note>();
+  const limit = 50;
 
-  return requireData(response).map(mapNote);
+  for (let page = 1; page <= 1000; page++) {
+    const response = await apiRequest<BackendNote[]>(
+      `/notes?page=${page}&limit=${limit}`,
+      { headers: accountHeaders(authId), signal }
+    );
+    const items = requireData(response);
+    const pagination = response.pagination;
+
+    if (!Array.isArray(items) || items.length > limit ||
+        !pagination || pagination.page !== page ||
+        pagination.limit !== limit ||
+        typeof pagination.hasMore !== "boolean" ||
+        (pagination.hasMore && items.length !== limit)) {
+      throw new ApiError("Invalid notes pagination response.", 502);
+    }
+
+    for (const item of items) {
+      const note = mapNote(item);
+      notes.set(note.id, note);
+    }
+
+    if (!pagination.hasMore) {
+      return Array.from(notes.values());
+    }
+  }
+
+  throw new ApiError("Notes collection exceeds the supported page range.", 502);
 }
 
 export async function createNote(

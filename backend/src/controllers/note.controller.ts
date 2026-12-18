@@ -1,3 +1,4 @@
+
 import type {
   Request,
   Response,
@@ -5,7 +6,12 @@ import type {
 } from "express";
 
 import * as noteService from "../services/note.service";
-import { noteIdSchema } from "../schemas/note.schema";
+
+import {
+  noteIdSchema,
+  notesPaginationSchema,
+} from "../schemas/note.schema";
+
 import { AppError } from "../utils/app-error";
 
 import type {
@@ -87,18 +93,37 @@ export async function getNotes(
   try {
     const user = getAuthenticatedUser(req);
 
-    const notes = await noteService.getNotes(
-      user.auth_id
+    const result = notesPaginationSchema.safeParse(
+      req.query
     );
 
+    if (!result.success) {
+      throw new AppError(
+        "Invalid pagination parameters.",
+        400
+      );
+    }
+
+    const { notes, pagination } =
+      await noteService.getNotes(
+        user.auth_id,
+        result.data
+      );
+
     req.log.info(
-      { userId: user.id, noteCount: notes.length },
+      {
+        userId: user.id,
+        noteCount: notes.length,
+        page: pagination.page,
+        limit: pagination.limit,
+      },
       "User notes retrieved"
     );
 
     res.status(200).json({
       success: true,
       data: notes,
+      pagination,
     });
   } catch (error: unknown) {
     next(error);
