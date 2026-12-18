@@ -2,246 +2,73 @@ import { useState, useEffect } from "react";
 import type { ReactElement, ReactNode } from "react";
 
 import { NotesContext } from "./NotesContext";
-import { mockNotes } from "../data/mockNotes";
+import { useAuth } from "../hooks/useAuth";
+import * as notesApi from "../api/notes.api";
+import { ApiError, getErrorMessage } from "../api/client";
+
 import type { Note } from "../types/note";
 
 interface NotesProviderProps {
   children: ReactNode;
 }
 
-interface StorageState {
-  notes: Note[];
-  error: string | null;
-  canReset: boolean;
-}
-
-type NotesOperation = (notes: Note[]) => Note[];
-
-const STORAGE_KEY: string = "notes-app-demo-notes";
-const LOCK_NAME: string = "notes-app-storage-lock";
-
-class InvalidNotesError extends Error {
-  constructor() {
-    super("Stored notes contain invalid data.");
-    this.name = "InvalidNotesError";
-  }
-}
-
-function isNote(value: unknown): value is Note {
-  if (typeof value !== "object" || value === null) {
-    return false;
-  }
-
-  const note = value as Record<string, unknown>;
-
-  return (
-    typeof note.id === "string" &&
-    typeof note.title === "string" &&
-    typeof note.content === "string" &&
-    typeof note.createdAt === "string" &&
-    typeof note.updatedAt === "string"
-  );
-}
-
-function readNotes(): Note[] {
-  const savedNotes: string | null =
-    localStorage.getItem(STORAGE_KEY);
-
-  if (savedNotes === null) {
-    return mockNotes;
-  }
-
-  let parsedNotes: unknown;
-
-  try {
-    parsedNotes = JSON.parse(savedNotes);
-  } catch {
-    throw new InvalidNotesError();
-  }
-
-  if (
-    !Array.isArray(parsedNotes) ||
-    !parsedNotes.every(isNote)
-  ) {
-    throw new InvalidNotesError();
-  }
-
-  return parsedNotes;
-}
-
-function loadStorageState(): StorageState {
-  try {
-    return {
-      notes: readNotes(),
-      error: null,
-      canReset: false,
-    };
-  } catch (error: unknown) {
-    console.error("Failed to load notes:", error);
-
-    const isInvalid: boolean =
-      error instanceof InvalidNotesError;
-
-    return {
-      notes: [],
-      error: isInvalid
-        ? "Stored notes are invalid. Reset storage to recover."
-        : "Unable to access notes storage.",
-      canReset: isInvalid,
-    };
-  }
-}
-
 function NotesProvider({
   children,
 }: NotesProviderProps): ReactElement {
-  const [storageState, setStorageState] =
-    useState<StorageState>(loadStorageState);
+  const { expireSession } = useAuth();
 
-  const [persistenceError, setPersistenceError] =
-    useState<string | null>(null);
+  const [notes, setNotes] = useState<Note[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    function synchronizeNotes(): void {
-      const latestState: StorageState =
-        loadStorageState();
+    const controller = new AbortController();
 
-      setStorageState((previousState: StorageState) =>
-        latestState.error
-          ? {
-              ...latestState,
-              notes: previousState.notes,
-            }
-          : latestState
-      );
-    }
+    async function loadNotes(): Promise<void> {
+      try {
+        const result = await notesApi.getNotes(
+          controller.signal
+        );
 
-    function handleStorage(event: StorageEvent): void {
-      if (
-        event.key !== STORAGE_KEY &&
-        event.key !== null
-      ) {
-        return;
+        if (!controller.signal.aborted) {
+          setNotes(result);
+          setLoadError(null);
+        }
+      } catch (error: unknown) {
+        if (controller.signal.aborted) {
+          return;
+        }
+
+        if (error instanceof ApiError && error.status === 401) {
+          expireSession();
+        } else {
+          setLoadError(getErrorMessage(error));
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setIsLoading(false);
+        }
       }
-
-      synchronizeNotes();
     }
 
-    window.addEventListener("storage", handleStorage);
+    void loadNotes();
 
-    synchronizeNotes();
+    return () => controller.abort();
+  }, [attempt, expireSession]);
 
-    return (): void => {
-      window.removeEventListener(
-        "storage",
-        handleStorage
-      );
-    };
-  }, []);
-
-  function reportStorageError(error: unknown): void {
-    if (error instanceof InvalidNotesError) {
-      setStorageState((previousState: StorageState) => ({
-        ...previousState,
-        error:
-          "Stored notes are invalid. Reset storage to recover.",
-        canReset: true,
-      }));
-    }
+  function refreshNotes(): void {
+    setIsLoading(true);
+    setLoadError(null);
+    setAttempt((previous) => previous + 1);
   }
 
-  async function persistChange(
-    operation: NotesOperation
-  ): Promise<boolean> {
-    try {
-      if (!navigator.locks) {
-        throw new Error(
-          "Safe storage locking is unavailable."
-        );
-      }
-
-      await navigator.locks.request(
-        LOCK_NAME,
-        (): void => {
-          const latestNotes: Note[] = readNotes();
-
-          const updatedNotes: Note[] =
-            operation(latestNotes);
-
-          localStorage.setItem(
-            STORAGE_KEY,
-            JSON.stringify(updatedNotes)
-          );
-
-          setStorageState({
-            notes: updatedNotes,
-            error: null,
-            canReset: false,
-          });
-        }
-      );
-
-      setPersistenceError(null);
-      return true;
-    } catch (error: unknown) {
-      console.error("Failed to persist notes:", error);
-
-      reportStorageError(error);
-
-      setPersistenceError(
-        "Changes could not be saved. Please try again."
-      );
-
-      return false;
+  function handleMutationError(error: unknown): never {
+    if (error instanceof ApiError && error.status === 401) {
+      expireSession();
     }
-  }
 
-  async function resetStorage(): Promise<boolean> {
-    try {
-      if (!navigator.locks) {
-        throw new Error(
-          "Safe storage locking is unavailable."
-        );
-      }
-
-      await navigator.locks.request(
-        LOCK_NAME,
-        (): void => {
-          let recoveredNotes: Note[];
-
-          try {
-            recoveredNotes = readNotes();
-          } catch (error: unknown) {
-            if (!(error instanceof InvalidNotesError)) {
-              throw error;
-            }
-
-            localStorage.setItem(
-              STORAGE_KEY,
-              JSON.stringify([])
-            );
-
-            recoveredNotes = [];
-          }
-
-          setStorageState({
-            notes: recoveredNotes,
-            error: null,
-            canReset: false,
-          });
-        }
-      );
-
-      return true;
-    } catch (error: unknown) {
-      console.error("Failed to reset storage:", error);
-
-      setPersistenceError(
-        "Unable to reset notes storage. Please try again."
-      );
-
-      return false;
-    }
+    throw error;
   }
 
   async function addNote(
@@ -249,31 +76,13 @@ function NotesProvider({
     content: string
   ): Promise<boolean> {
     try {
-      const timestamp: string =
-        new Date().toISOString();
+      const note = await notesApi.createNote(title, content);
 
-      const newNote: Note = {
-        id: crypto.randomUUID(),
-        title,
-        content,
-        createdAt: timestamp,
-        updatedAt: timestamp,
-      };
+      setNotes((previous) => [note, ...previous]);
 
-      return await persistChange(
-        (latestNotes: Note[]) => [
-          newNote,
-          ...latestNotes,
-        ]
-      );
+      return true;
     } catch (error: unknown) {
-      console.error("Failed to create note:", error);
-
-      setPersistenceError(
-        "Unable to create the note. Please try again."
-      );
-
-      return false;
+      return handleMutationError(error);
     }
   }
 
@@ -282,45 +91,45 @@ function NotesProvider({
     title: string,
     content: string
   ): Promise<boolean> {
-    return persistChange(
-      (latestNotes: Note[]) => {
-        if (!latestNotes.some((note) => note.id === id)) {
-          throw new Error("Note no longer exists.");
-        }
+    try {
+      const note = await notesApi.updateNote(
+        id,
+        title,
+        content
+      );
 
-        return latestNotes.map((note: Note) =>
-          note.id === id
-            ? {
-                ...note,
-                title,
-                content,
-                updatedAt: new Date().toISOString(),
-              }
-            : note
-        );
-      }
-    );
+      setNotes((previous) => [
+        note,
+        ...previous.filter((item) => item.id !== id),
+      ]);
+
+      return true;
+    } catch (error: unknown) {
+      return handleMutationError(error);
+    }
   }
 
-  async function deleteNote(
-    id: string
-  ): Promise<boolean> {
-    return persistChange(
-      (latestNotes: Note[]) =>
-        latestNotes.filter(
-          (note: Note) => note.id !== id
-        )
-    );
+  async function deleteNote(id: string): Promise<boolean> {
+    try {
+      await notesApi.deleteNote(id);
+
+      setNotes((previous) =>
+        previous.filter((note) => note.id !== id)
+      );
+
+      return true;
+    } catch (error: unknown) {
+      return handleMutationError(error);
+    }
   }
 
   return (
     <NotesContext.Provider
       value={{
-        notes: storageState.notes,
-        storageError: storageState.error,
-        canResetStorage: storageState.canReset,
-        persistenceError,
-        resetStorage,
+        notes,
+        isLoading,
+        loadError,
+        refreshNotes,
         addNote,
         updateNote,
         deleteNote,

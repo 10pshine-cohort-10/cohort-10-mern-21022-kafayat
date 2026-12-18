@@ -1,13 +1,17 @@
 import { useState } from "react";
 import type { ReactElement, FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
+
+import { useAuth } from "../hooks/useAuth";
+import { getErrorMessage } from "../api/client";
 import "../styles/auth.css";
 
 type SignupField =
   | "name"
   | "email"
   | "password"
-  | "confirmPassword";
+  | "confirmPassword"
+  | "form";
 
 interface SignupError {
   field: SignupField;
@@ -15,34 +19,40 @@ interface SignupError {
 }
 
 function Signup(): ReactElement {
-  const [name, setName] = useState<string>("");
-  const [email, setEmail] = useState<string>("");
-  const [password, setPassword] = useState<string>("");
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [error, setError] = useState<SignupError | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const [confirmPassword, setConfirmPassword] =
-    useState<string>("");
-
-  const [error, setError] =
-    useState<SignupError | null>(null);
-
+  const { signup } = useAuth();
   const navigate = useNavigate();
 
-  function handleSubmit(
+  async function handleSubmit(
     event: FormEvent<HTMLFormElement>
-  ): void {
+  ): Promise<void> {
     event.preventDefault();
+
+    if (isSubmitting) {
+      return;
+    }
+
     setError(null);
 
-    if (name.trim().length < 2) {
+    if (
+      name.trim().length < 2 ||
+      name.trim().length > 100 ||
+      name.includes("\u0000")
+    ) {
       setError({
         field: "name",
-        message: "Name must contain at least 2 characters.",
+        message: "Please enter a valid name of 2–100 characters.",
       });
       return;
     }
 
-    const emailRegex: RegExp =
-      /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
     const emailInput =
       event.currentTarget.querySelector<HTMLInputElement>(
@@ -52,7 +62,8 @@ function Signup(): ReactElement {
     if (
       !emailInput ||
       !emailInput.validity.valid ||
-      !emailRegex.test(email.trim())
+      !emailRegex.test(email.trim()) ||
+      email.trim().length > 255
     ) {
       setError({
         field: "email",
@@ -61,7 +72,7 @@ function Signup(): ReactElement {
       return;
     }
 
-    const passwordRegex: RegExp =
+    const passwordRegex =
       /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9\s]).{8,}$/;
 
     if (!passwordRegex.test(password)) {
@@ -69,6 +80,14 @@ function Signup(): ReactElement {
         field: "password",
         message:
           "Password must contain at least 8 characters, including uppercase, lowercase, number and special character.",
+      });
+      return;
+    }
+
+    if (new TextEncoder().encode(password).length > 72) {
+      setError({
+        field: "password",
+        message: "Password must not exceed 72 bytes.",
       });
       return;
     }
@@ -81,8 +100,24 @@ function Signup(): ReactElement {
       return;
     }
 
-    // Temporary navigation until backend integration.
-    navigate("/login");
+    setIsSubmitting(true);
+
+    try {
+      await signup({
+        name: name.trim(),
+        email: email.trim(),
+        password,
+      });
+
+      navigate("/login", { replace: true });
+    } catch (error: unknown) {
+      setError({
+        field: "form",
+        message: getErrorMessage(error),
+      });
+    } finally {
+      setIsSubmitting(false);
+    }
   }
 
   function isInvalid(field: SignupField): boolean {
@@ -92,9 +127,7 @@ function Signup(): ReactElement {
   function getErrorId(
     field: SignupField
   ): string | undefined {
-    return isInvalid(field)
-      ? "signup-error"
-      : undefined;
+    return isInvalid(field) ? "signup-error" : undefined;
   }
 
   return (
@@ -106,7 +139,11 @@ function Signup(): ReactElement {
           Start organizing your notes today
         </p>
 
-        <form noValidate onSubmit={handleSubmit}>
+        <form
+          noValidate
+          aria-busy={isSubmitting}
+          onSubmit={(event) => void handleSubmit(event)}
+        >
           <div className="form-group">
             <label htmlFor="name">Full name</label>
 
@@ -114,12 +151,12 @@ function Signup(): ReactElement {
               id="name"
               type="text"
               value={name}
-              onChange={(event) =>
-                setName(event.target.value)
-              }
+              onChange={(event) => setName(event.target.value)}
               placeholder="Enter your full name"
               autoComplete="name"
               required
+              maxLength={100}
+              disabled={isSubmitting}
               aria-invalid={isInvalid("name")}
               aria-describedby={getErrorId("name")}
             />
@@ -132,12 +169,12 @@ function Signup(): ReactElement {
               id="email"
               type="email"
               value={email}
-              onChange={(event) =>
-                setEmail(event.target.value)
-              }
+              onChange={(event) => setEmail(event.target.value)}
               placeholder="you@example.com"
               autoComplete="email"
               required
+              maxLength={255}
+              disabled={isSubmitting}
               aria-invalid={isInvalid("email")}
               aria-describedby={getErrorId("email")}
             />
@@ -150,12 +187,11 @@ function Signup(): ReactElement {
               id="password"
               type="password"
               value={password}
-              onChange={(event) =>
-                setPassword(event.target.value)
-              }
+              onChange={(event) => setPassword(event.target.value)}
               placeholder="At least 8 characters"
               autoComplete="new-password"
               required
+              disabled={isSubmitting}
               aria-invalid={isInvalid("password")}
               aria-describedby={getErrorId("password")}
             />
@@ -176,10 +212,9 @@ function Signup(): ReactElement {
               placeholder="Re-enter your password"
               autoComplete="new-password"
               required
+              disabled={isSubmitting}
               aria-invalid={isInvalid("confirmPassword")}
-              aria-describedby={
-                getErrorId("confirmPassword")
-              }
+              aria-describedby={getErrorId("confirmPassword")}
             />
           </div>
 
@@ -193,14 +228,26 @@ function Signup(): ReactElement {
             </p>
           )}
 
-          <button type="submit" className="auth-button">
-            Sign up
+          <button
+            type="submit"
+            className="auth-button"
+            disabled={isSubmitting}
+          >
+            {isSubmitting ? "Creating account..." : "Sign up"}
           </button>
         </form>
 
         <p className="auth-footer">
           Already have an account?{" "}
-          <Link to="/login">Log in</Link>
+          <Link
+            to="/login"
+            aria-disabled={isSubmitting}
+            onClick={(event) => {
+              if (isSubmitting) event.preventDefault();
+            }}
+          >
+            Log in
+          </Link>
         </p>
       </div>
     </main>

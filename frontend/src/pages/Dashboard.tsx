@@ -4,6 +4,9 @@ import { Link, useNavigate } from "react-router-dom";
 
 import NoteCard from "../components/NoteCard";
 import { useNotes } from "../hooks/useNotes";
+import { useAuth } from "../hooks/useAuth";
+import { ApiError, getErrorMessage } from "../api/client";
+
 import type { Note } from "../types/note";
 import "../styles/dashboard.css";
 
@@ -11,47 +14,64 @@ function Dashboard(): ReactElement {
   const {
     notes,
     deleteNote,
-    storageError,
-    persistenceError,
-    canResetStorage,
-    resetStorage,
+    isLoading,
+    loadError,
+    refreshNotes,
   } = useNotes();
+
+  const { user, logout } = useAuth();
 
   const [pendingDeleteId, setPendingDeleteId] =
     useState<string | null>(null);
 
-  const [isDeleting, setIsDeleting] =
-    useState<boolean>(false);
-
-  const [isResetting, setIsResetting] =
-    useState<boolean>(false);
-
-  const [resetError, setResetError] =
-    useState<string | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
+  const [logoutError, setLogoutError] = useState("");
 
   const navigate = useNavigate();
 
   async function performDelete(id: string): Promise<void> {
+    if (isDeleting || isLoggingOut) {
+      return;
+    }
+
     setIsDeleting(true);
+    setDeleteError("");
 
     try {
-      const success: boolean = await deleteNote(id);
+      const success = await deleteNote(id);
 
-      setPendingDeleteId(success ? null : id);
+      if (!success) {
+        throw new Error("Unable to delete the note.");
+      }
+
+      setPendingDeleteId(null);
     } catch (error: unknown) {
-      console.error("Failed to delete note:", error);
-      setPendingDeleteId(id);
+      if (error instanceof ApiError && error.status === 404) {
+        setPendingDeleteId(null);
+        refreshNotes();
+        setDeleteError("This note no longer exists.");
+      } else {
+        setPendingDeleteId(id);
+        setDeleteError(getErrorMessage(error));
+      }
     } finally {
       setIsDeleting(false);
     }
   }
 
   function handleDelete(id: string): void {
-    if (isDeleting || isResetting || storageError) {
+    if (
+      isDeleting ||
+      isLoggingOut ||
+      isLoading ||
+      loadError
+    ) {
       return;
     }
 
-    const confirmed: boolean = window.confirm(
+    const confirmed = window.confirm(
       "Are you sure you want to delete this note?"
     );
 
@@ -60,45 +80,22 @@ function Dashboard(): ReactElement {
     }
   }
 
-  async function handleReset(): Promise<void> {
-    if (isResetting || isDeleting) {
+  async function handleLogout(): Promise<void> {
+    if (isLoggingOut || isDeleting) {
       return;
     }
 
-    const confirmed: boolean = window.confirm(
-      "Reset invalid notes storage? Corrupted stored data will be permanently discarded."
-    );
-
-    if (!confirmed) {
-      return;
-    }
-
-    setIsResetting(true);
-    setResetError(null);
+    setIsLoggingOut(true);
+    setLogoutError("");
 
     try {
-      const success: boolean = await resetStorage();
-
-      if (success) {
-        setResetError(null);
-      } else {
-        setResetError(
-          "Unable to reset storage. Please try again."
-        );
-      }
+      await logout();
+      navigate("/login", { replace: true });
     } catch (error: unknown) {
-      console.error("Failed to reset storage:", error);
-
-      setResetError(
-        "Unable to reset storage. Please try again."
-      );
+      setLogoutError(getErrorMessage(error));
     } finally {
-      setIsResetting(false);
+      setIsLoggingOut(false);
     }
-  }
-
-  function handleLogout(): void {
-    navigate("/login", { replace: true });
   }
 
   return (
@@ -109,20 +106,24 @@ function Dashboard(): ReactElement {
         <button
           type="button"
           className="logout-button"
-          onClick={handleLogout}
+          disabled={isLoggingOut || isDeleting}
+          onClick={() => void handleLogout()}
         >
-          Logout
+          {isLoggingOut ? "Logging out..." : "Logout"}
         </button>
       </header>
 
-      <section className="dashboard-container">
+      <section
+        className="dashboard-container"
+        aria-busy={isLoading || isDeleting || isLoggingOut}
+      >
         <div className="dashboard-toolbar">
           <div>
             <h2>My Notes</h2>
-            <p>Organize your thoughts and ideas.</p>
+            <p>Welcome, {user?.name}.</p>
           </div>
 
-          {!storageError && (
+          {!loadError && !isLoading && !isLoggingOut && !isDeleting && (
             <Link
               to="/notes/new"
               className="new-note-button"
@@ -132,63 +133,64 @@ function Dashboard(): ReactElement {
           )}
         </div>
 
-        {storageError && (
+        {logoutError && (
+          <p className="form-error" role="alert">
+            {logoutError}
+          </p>
+        )}
+
+        {isLoading && (
+          <p role="status">Loading your notes...</p>
+        )}
+
+        {loadError && (
           <div className="form-error" role="alert">
-            <p>{storageError}</p>
+            <p>{loadError}</p>
 
-            {canResetStorage && (
-              <button
-                type="button"
-                className="delete-button"
-                disabled={isResetting || isDeleting}
-                onClick={() => void handleReset()}
-              >
-                {isResetting
-                  ? "Resetting..."
-                  : "Reset Notes Storage"}
-              </button>
-            )}
-
-            {resetError && <p>{resetError}</p>}
+            <button
+              type="button"
+              className="new-note-button"
+              disabled={isLoggingOut || isDeleting}
+              onClick={refreshNotes}
+            >
+              Retry loading
+            </button>
           </div>
         )}
 
-        {(persistenceError || pendingDeleteId !== null) && (
+        {deleteError && (
           <div className="form-error" role="alert">
-            <p>
-              {persistenceError ??
-                "Unable to delete the note. Please try again."}
-            </p>
+            <p>{deleteError}</p>
 
-            {pendingDeleteId !== null && !storageError && (
+            {pendingDeleteId !== null && !loadError && (
               <button
                 type="button"
                 className="delete-button"
-                disabled={isDeleting || isResetting}
+                disabled={isDeleting || isLoggingOut || isLoading}
                 onClick={() =>
                   void performDelete(pendingDeleteId)
                 }
               >
-                {isDeleting
-                  ? "Deleting..."
-                  : "Retry deletion"}
+                {isDeleting ? "Deleting..." : "Retry deletion"}
               </button>
             )}
           </div>
         )}
 
-        {!storageError && (
+        {!isLoading && !loadError && (
           notes.length === 0 ? (
             <div className="empty-state">
               <h2>No notes yet</h2>
               <p>Create your first note to get started.</p>
 
-              <Link
-                to="/notes/new"
-                className="new-note-button"
-              >
-                Create Note
-              </Link>
+              {!isLoggingOut && !isDeleting && (
+                <Link
+                  to="/notes/new"
+                  className="new-note-button"
+                >
+                  Create Note
+                </Link>
+              )}
             </div>
           ) : (
             <div className="notes-grid">

@@ -4,6 +4,8 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 
 import RichTextEditor from "../components/RichTextEditor";
 import { useNotes } from "../hooks/useNotes";
+import { getErrorMessage } from "../api/client";
+
 import type { Note } from "../types/note";
 import "../styles/editor.css";
 
@@ -12,34 +14,29 @@ interface EditorErrors {
   content?: string;
 }
 
-function NoteEditor(): ReactElement {
-  const { id } = useParams<{ id: string }>();
+interface EditorFormProps {
+  existingNote?: Note;
+}
+
+function EditorForm({
+  existingNote,
+}: EditorFormProps): ReactElement {
   const navigate = useNavigate();
+  const { addNote, updateNote } = useNotes();
 
-  const { notes, addNote, updateNote } = useNotes();
-
-  const existingNote: Note | undefined = notes.find(
-    (note: Note) => note.id === id
-  );
-
-  const [title, setTitle] = useState<string>(
+  const [title, setTitle] = useState(
     existingNote?.title ?? ""
   );
 
-  const [content, setContent] = useState<string>(
+  const [content, setContent] = useState(
     existingNote?.content ?? ""
   );
 
-  const [errors, setErrors] =
-    useState<EditorErrors>({});
+  const [errors, setErrors] = useState<EditorErrors>({});
+  const [saveError, setSaveError] = useState("");
+  const [isSaving, setIsSaving] = useState(false);
 
-  const [saveError, setSaveError] =
-    useState<string>("");
-
-  const [isSaving, setIsSaving] =
-    useState<boolean>(false);
-
-  const isEditing: boolean = Boolean(id);
+  const isEditing = Boolean(existingNote);
 
   async function handleSubmit(
     event: FormEvent<HTMLFormElement>
@@ -53,11 +50,16 @@ function NoteEditor(): ReactElement {
     const validationErrors: EditorErrors = {};
 
     if (!title.trim()) {
+      validationErrors.title = "Please enter a note title.";
+    } else if (title.trim().length > 255) {
       validationErrors.title =
-        "Please enter a note title.";
+        "Title cannot exceed 255 characters.";
+    } else if (title.includes("\u0000")) {
+      validationErrors.title =
+        "Title contains an invalid character.";
     }
 
-    const plainText: string =
+    const plainText =
       new DOMParser()
         .parseFromString(content, "text/html")
         .body.textContent?.trim() ?? "";
@@ -65,9 +67,16 @@ function NoteEditor(): ReactElement {
     if (!plainText) {
       validationErrors.content =
         "Please enter some note content.";
+    } else if (content.length > 100000) {
+      validationErrors.content =
+        "Content cannot exceed 100,000 characters.";
+    } else if (content.includes("\u0000")) {
+      validationErrors.content =
+        "Content contains an invalid character.";
     }
 
     setErrors(validationErrors);
+    setSaveError("");
 
     if (Object.keys(validationErrors).length > 0) {
       return;
@@ -76,36 +85,26 @@ function NoteEditor(): ReactElement {
     setIsSaving(true);
 
     try {
-      const success: boolean = id
-        ? await updateNote(id, title.trim(), content)
+      const success = existingNote
+        ? await updateNote(
+            existingNote.id,
+            title.trim(),
+            content
+          )
         : await addNote(title.trim(), content);
 
-      if (success) {
-        setSaveError("");
-        navigate("/dashboard");
-      } else {
-        setSaveError(
-          "Your changes have not been saved. Please retry."
+      if (!success) {
+        throw new Error(
+          "Your changes could not be saved. Please retry."
         );
       }
-    } catch (error: unknown) {
-      console.error("Failed to save note:", error);
 
-      setSaveError(
-        "Your changes have not been saved. Please retry."
-      );
+      navigate("/dashboard");
+    } catch (error: unknown) {
+      setSaveError(getErrorMessage(error));
     } finally {
       setIsSaving(false);
     }
-  }
-
-  if (isEditing && !existingNote) {
-    return (
-      <main className="editor-container">
-        <h1>Note not found</h1>
-        <Link to="/dashboard">Back to Dashboard</Link>
-      </main>
-    );
   }
 
   return (
@@ -138,11 +137,9 @@ function NoteEditor(): ReactElement {
               id="title"
               type="text"
               value={title}
-              onChange={(event) =>
-                setTitle(event.target.value)
-              }
+              onChange={(event) => setTitle(event.target.value)}
               placeholder="Enter note title"
-              maxLength={150}
+              maxLength={255}
               required
               disabled={isSaving}
               aria-invalid={Boolean(errors.title)}
@@ -171,9 +168,7 @@ function NoteEditor(): ReactElement {
               disabled={isSaving}
               invalid={Boolean(errors.content)}
               describedBy={
-                errors.content
-                  ? "content-error"
-                  : undefined
+                errors.content ? "content-error" : undefined
               }
             />
 
@@ -225,6 +220,65 @@ function NoteEditor(): ReactElement {
         </form>
       </section>
     </main>
+  );
+}
+
+function NoteEditor(): ReactElement {
+  const { id } = useParams<{ id: string }>();
+
+  const {
+    notes,
+    isLoading,
+    loadError,
+    refreshNotes,
+  } = useNotes();
+
+  if (isLoading) {
+    return (
+      <main className="editor-container">
+        <p role="status">Loading notes...</p>
+      </main>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <main className="editor-container">
+        <p className="editor-error" role="alert">
+          {loadError}
+        </p>
+
+        <button
+          type="button"
+          className="save-button"
+          onClick={refreshNotes}
+        >
+          Retry loading
+        </button>
+
+        <Link to="/dashboard">Back to Dashboard</Link>
+      </main>
+    );
+  }
+
+  const existingNote = notes.find(
+    (note) => note.id === id
+  );
+
+  if (id && !existingNote) {
+    return (
+      <main className="editor-container">
+        <h1>Note not found</h1>
+        <Link to="/dashboard">Back to Dashboard</Link>
+      </main>
+    );
+  }
+
+  return (
+    <EditorForm
+      key={id ?? "new-note"}
+      existingNote={existingNote}
+    />
   );
 }
 
