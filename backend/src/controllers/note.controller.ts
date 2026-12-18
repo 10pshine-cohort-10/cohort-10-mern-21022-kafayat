@@ -46,9 +46,22 @@ export async function createNote(
     const user = getAuthenticatedUser(req);
     const input: CreateNoteInput = req.body;
 
+    const idempotencyKey = req.get("Idempotency-Key");
+
+    const uuidPattern =
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+    if (!idempotencyKey || !uuidPattern.test(idempotencyKey)) {
+      throw new AppError(
+        "A valid idempotency key is required.",
+        400
+      );
+    }
+
     const note = await noteService.createNote(
       user.auth_id,
-      input
+      input,
+      idempotencyKey
     );
 
     req.log.info(

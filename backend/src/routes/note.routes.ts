@@ -1,17 +1,26 @@
 import { Router } from "express";
 
 import * as noteController from "../controllers/note.controller";
+
 import { authenticate } from "../middleware/auth.middleware";
-import { validateBody } from "../middleware/validate.middleware";
+
+import {
+  requireExpectedAccount,
+} from "../middleware/expected-account.middleware";
+
+import {
+  validateBody,
+} from "../middleware/validate.middleware";
 
 import {
   createNoteSchema,
   updateNoteSchema,
 } from "../schemas/note.schema";
 
-const router = Router();
+const router: Router = Router();
 
 router.use(authenticate);
+router.use(requireExpectedAccount);
 
 router.post(
   "/",

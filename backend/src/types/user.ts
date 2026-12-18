@@ -1,4 +1,5 @@
 export interface User {
+  auth_id: string;
   id: number;
   name: string;
   email: string;
@@ -7,7 +8,6 @@ export interface User {
 }
 
 export interface UserWithPassword extends User {
-  auth_id: string;
   password_hash: string;
 }
 

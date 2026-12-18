@@ -289,7 +289,7 @@ Dependent feature branches may be developed before preceding pull requests are m
 - Initial frontend and backend setup.
 - Frontend authentication screens.
 - Notes dashboard and rich-text editor.
-- Temporary client-side note management.
+- Authenticated, server-backed note management.
 - PostgreSQL database integration.
 - Database connection pooling.
 - Initial database schema and migration.
@@ -303,11 +303,94 @@ Dependent feature branches may be developed before preceding pull requests are m
 - Structured logging with Pino.
 - Global exception handling.
 - Authentication rate limiting.
+- Notes CRUD APIs with account-scoped authorization.
+- HTML sanitization for rich-text note content.
+- Frontend and backend REST API integration.
+- Protected frontend routes and session restoration.
+- UUID-based account and session protection.
+- Idempotent note creation and in-session save recovery.
 
 ### Planned
 
-- Notes CRUD APIs.
-- Frontend and backend API integration.
+
 - Automated backend and frontend testing.
 - SonarQube integration.
 - Additional production security hardening.
+
+## Integration and Security Notes
+
+### Database migrations
+
+Apply the following migrations in numerical order using
+the migration database role:
+
+1. `001_initial_schema.sql`
+2. `002_add_user_identity.sql`
+3. `003_note_idempotency.sql`
+4. `004_minimize_idempotency_data.sql`
+
+Do not rerun previously applied migrations.
+
+The runtime role must have the required permissions on
+users, notes and note_creation_requests. It must not own
+the application tables or have schema creation privileges.
+
+Database statements have a 4.5-second server-side timeout
+and a 5-second client-side query timeout. These are
+per-statement limits, not a complete transaction deadline.
+
+### Frontend API configuration
+
+The default backend port is 5000.
+
+Set VITE_API_URL in frontend/.env when using a different
+backend port. Restart Vite after changing this value.
+
+### Account isolation
+
+Notes requests and logout require an X-Expected-Account
+header containing the authenticated account UUID.
+
+The backend compares this value against the authenticated
+cookie identity before processing the operation.
+
+Frontend session identifiers prevent delayed errors from
+invalidating a newer local session.
+
+Simultaneous authentication responses across browser tabs
+remain a known limitation.
+
+### Note creation recovery
+
+POST /api/notes requires a UUID Idempotency-Key header.
+
+Repeated requests with the same account, key and payload
+do not create duplicate notes. Reusing a key with different
+data returns HTTP 409.
+
+A replay returns the existing note's current representation.
+If that note has been deleted, the API returns HTTP 410.
+
+Operation records retain request hashes and note identifiers,
+not copies of note content. Records currently have no
+automatic expiration policy.
+
+Pending creation recovery is held in frontend memory.
+Reloading the browser or ending the session loses the local
+operation key. Users should check their dashboard before
+recreating a note after an uncertain save.
+
+### Legacy browser notes
+
+The previous demo stored notes under the localStorage key
+notes-app-demo-notes.
+
+The authenticated application does not automatically import
+or delete these records because their account ownership
+cannot be verified.
+
+Before upgrading a deployment with existing browser notes,
+preserve those records and arrange an explicit, user-approved
+transfer into the appropriate authenticated account.
+
+Automatic legacy note migration is not implemented.

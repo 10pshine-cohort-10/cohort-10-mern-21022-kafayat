@@ -1,11 +1,10 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import type { ReactElement, ReactNode } from "react";
 
 import { NotesContext } from "./NotesContext";
 import { useAuth } from "../hooks/useAuth";
 import * as notesApi from "../api/notes.api";
 import { ApiError, getErrorMessage } from "../api/client";
-
 import type { Note } from "../types/note";
 
 interface NotesProviderProps {
@@ -15,19 +14,43 @@ interface NotesProviderProps {
 function NotesProvider({
   children,
 }: NotesProviderProps): ReactElement {
-  const { expireSession } = useAuth();
+  const { user, sessionId, expireSession } = useAuth();
+  const authId = user?.auth_id ?? "";
 
   const [notes, setNotes] = useState<Note[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const [isMutating, setIsMutating] = useState(false);
+  const [hasPendingCreation, setHasPendingCreation] =
+    useState(false);
+
+  const active = useRef(false);
+  const busy = useRef(false);
+  const loading = useRef(true);
+
+  const creationAttempt = useRef<{
+    title: string;
+    content: string;
+    key: string;
+  } | null>(null);
+
+  useEffect(() => {
+    active.current = true;
+
+    return () => {
+      active.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
+    loading.current = true;
 
     async function loadNotes(): Promise<void> {
       try {
         const result = await notesApi.getNotes(
+          authId,
           controller.signal
         );
 
@@ -40,13 +63,17 @@ function NotesProvider({
           return;
         }
 
-        if (error instanceof ApiError && error.status === 401) {
-          expireSession();
+        if (
+          error instanceof ApiError &&
+          (error.status === 401 || error.status === 409)
+        ) {
+          expireSession(authId, sessionId ?? "");
         } else {
           setLoadError(getErrorMessage(error));
         }
       } finally {
         if (!controller.signal.aborted) {
+          loading.current = false;
           setIsLoading(false);
         }
       }
@@ -55,35 +82,140 @@ function NotesProvider({
     void loadNotes();
 
     return () => controller.abort();
-  }, [attempt, expireSession]);
+  }, [attempt, authId, sessionId, expireSession]);
 
   function refreshNotes(): void {
+    if (busy.current || loading.current) {
+      return;
+    }
+
+    loading.current = true;
     setIsLoading(true);
     setLoadError(null);
     setAttempt((previous) => previous + 1);
   }
 
-  function handleMutationError(error: unknown): never {
-    if (error instanceof ApiError && error.status === 401) {
-      expireSession();
+  async function mutate(
+    operation: () => Promise<void>
+  ): Promise<boolean> {
+    if (
+      !active.current ||
+      busy.current ||
+      loading.current
+    ) {
+      throw new Error(
+        "Another notes operation is in progress."
+      );
     }
 
-    throw error;
+    busy.current = true;
+    setIsMutating(true);
+
+    try {
+      await operation();
+      return active.current;
+    } catch (error: unknown) {
+      if (
+        active.current &&
+        error instanceof ApiError &&
+        (
+          error.status === 401 ||
+          (
+            error.status === 409 &&
+            error.message.startsWith(
+              "The active account has changed."
+            )
+          )
+        )
+      ) {
+        expireSession(authId, sessionId ?? "");
+      }
+
+      throw error;
+    } finally {
+      busy.current = false;
+
+      if (active.current) {
+        setIsMutating(false);
+      }
+    }
   }
 
   async function addNote(
     title: string,
     content: string
   ): Promise<boolean> {
-    try {
-      const note = await notesApi.createNote(title, content);
+    return mutate(async () => {
+      const previous = creationAttempt.current;
 
-      setNotes((previous) => [note, ...previous]);
+      if (
+        previous &&
+        (
+          previous.title !== title ||
+          previous.content !== content
+        )
+      ) {
+        throw new Error(
+          "A previous save is unresolved. Retry with the original title and content."
+        );
+      }
 
-      return true;
-    } catch (error: unknown) {
-      return handleMutationError(error);
+      const pending = previous ?? {
+        title,
+        content,
+        key: crypto.randomUUID(),
+      };
+
+      creationAttempt.current = pending;
+      setHasPendingCreation(true);
+
+      try {
+        const note = await notesApi.createNote(
+          authId,
+          title,
+          content,
+          pending.key
+        );
+
+        creationAttempt.current = null;
+        if (active.current) {
+          setHasPendingCreation(false);
+        }
+
+        if (active.current) {
+          setNotes((items) => [
+            note,
+            ...items.filter(
+              (item) => item.id !== note.id
+            ),
+          ]);
+        }
+      } catch (error: unknown) {
+        if (
+          error instanceof ApiError &&
+          [400, 401, 403, 410, 413, 415, 422]
+            .includes(error.status)
+        ) {
+          creationAttempt.current = null;
+
+          if (active.current) {
+            setHasPendingCreation(false);
+          }
+        }
+
+        throw error;
+      }
+    });
+  }
+
+  async function retryCreation(): Promise<boolean> {
+    const pending = creationAttempt.current;
+
+    if (!pending) {
+      return false;
     }
+
+    return addNote(pending.title, pending.content);
   }
 
   async function updateNote(
@@ -91,36 +223,35 @@ function NotesProvider({
     title: string,
     content: string
   ): Promise<boolean> {
-    try {
+    return mutate(async () => {
       const note = await notesApi.updateNote(
+        authId,
         id,
         title,
         content
       );
 
-      setNotes((previous) => [
-        note,
-        ...previous.filter((item) => item.id !== id),
-      ]);
-
-      return true;
-    } catch (error: unknown) {
-      return handleMutationError(error);
-    }
+      if (active.current) {
+        setNotes((items) => [
+          note,
+          ...items.filter((item) => item.id !== id),
+        ]);
+      }
+    });
   }
 
-  async function deleteNote(id: string): Promise<boolean> {
-    try {
-      await notesApi.deleteNote(id);
+  async function deleteNote(
+    id: string
+  ): Promise<boolean> {
+    return mutate(async () => {
+      await notesApi.deleteNote(authId, id);
 
-      setNotes((previous) =>
-        previous.filter((note) => note.id !== id)
-      );
-
-      return true;
-    } catch (error: unknown) {
-      return handleMutationError(error);
-    }
+      if (active.current) {
+        setNotes((items) =>
+          items.filter((note) => note.id !== id)
+        );
+      }
+    });
   }
 
   return (
@@ -129,6 +260,9 @@ function NotesProvider({
         notes,
         isLoading,
         loadError,
+        isMutating,
+        hasPendingCreation,
+        retryCreation,
         refreshNotes,
         addNote,
         updateNote,

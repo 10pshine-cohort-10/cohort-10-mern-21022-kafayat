@@ -1,6 +1,6 @@
 const API_URL: string = (
   import.meta.env.VITE_API_URL ??
-  "http://localhost:4000/api"
+  "http://localhost:5000/api"
 ).replace(/\/+$/, "");
 
 export class ApiError extends Error {
@@ -56,12 +56,30 @@ export async function apiRequest<T>(
     );
   }
 
-  const result: ApiResponse<T> = await response
-    .json()
-    .catch(() => ({
-      success: false,
-      message: "Invalid server response.",
-    }));
+  let payload: unknown;
+
+  try {
+    payload = await response.json();
+  } catch {
+    throw new ApiError(
+      "Invalid server response.",
+      response.ok ? 502 : response.status
+    );
+  }
+
+  if (
+    typeof payload !== "object" ||
+    payload === null ||
+    !("success" in payload) ||
+    typeof payload.success !== "boolean"
+  ) {
+    throw new ApiError(
+      "Invalid server response.",
+      response.ok ? 502 : response.status
+    );
+  }
+
+  const result = payload as ApiResponse<T>;
 
   if (!response.ok || !result.success) {
     throw new ApiError(

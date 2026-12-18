@@ -17,16 +17,23 @@ export async function signup(
 
 export async function login(
   input: LoginInput
-): Promise<void> {
-  await apiRequest("/auth/login", {
-    method: "POST",
-    body: JSON.stringify(input),
-  });
+): Promise<User> {
+  return requireData(
+    await apiRequest<User>("/auth/login", {
+      method: "POST",
+      body: JSON.stringify(input),
+    })
+  );
 }
 
-export async function logout(): Promise<void> {
+export async function logout(
+  authId: string
+): Promise<void> {
   await apiRequest("/auth/logout", {
     method: "POST",
+    headers: {
+      "X-Expected-Account": authId,
+    },
   });
 }
 
@@ -34,6 +41,8 @@ export async function getCurrentUser(
   signal?: AbortSignal
 ): Promise<User> {
   return requireData(
-    await apiRequest<User>("/auth/me", { signal })
+    await apiRequest<User>("/auth/me", {
+      signal,
+    })
   );
 }

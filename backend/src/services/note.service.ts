@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import sanitizeHtml from "sanitize-html";
 
 import * as noteRepository from "../repositories/note.repository";
@@ -48,18 +49,32 @@ function sanitizeContent(content: string): string {
 
 export async function createNote(
   authId: string,
-  input: CreateNoteInput
+  input: CreateNoteInput,
+  idempotencyKey: string
 ): Promise<Note> {
-  const note = await noteRepository.createNote(authId, {
-    title: input.title,
-    content: sanitizeContent(input.content),
-  });
+  try {
+    const requestHash = createHash("sha256")
+      .update(JSON.stringify([input.title, input.content]))
+      .digest("hex");
 
-  if (!note) {
-    throw new AppError("Authentication required.", 401);
+    const note = await noteRepository.createNote(
+      authId,
+      {
+        title: input.title,
+        content: sanitizeContent(input.content),
+      },
+      idempotencyKey,
+      requestHash
+    );
+
+    if (!note) {
+      throw new AppError("Authentication required.", 401);
+    }
+
+    return note;
+  } catch (error: unknown) {
+    throw error;
   }
-
-  return note;
 }
 
 export async function getNotes(

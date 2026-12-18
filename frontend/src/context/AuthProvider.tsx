@@ -15,10 +15,22 @@ interface AuthProviderProps {
   children: ReactNode;
 }
 
+interface Session {
+  user: User;
+  id: string;
+}
+
+function createSession(user: User): Session {
+  return {
+    user,
+    id: crypto.randomUUID(),
+  };
+}
+
 function AuthProvider({
   children,
 }: AuthProviderProps): ReactElement {
-  const [user, setUser] = useState<User | null>(null);
+  const [session, setSession] = useState<Session | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -33,7 +45,7 @@ function AuthProvider({
         );
 
         if (!controller.signal.aborted) {
-          setUser(currentUser);
+          setSession(createSession(currentUser));
           setError(null);
         }
       } catch (error: unknown) {
@@ -41,7 +53,7 @@ function AuthProvider({
           return;
         }
 
-        setUser(null);
+        setSession(null);
 
         if (error instanceof ApiError && error.status === 401) {
           setError(null);
@@ -66,17 +78,22 @@ function AuthProvider({
     setAttempt((previous) => previous + 1);
   }
 
-  const expireSession = useCallback((): void => {
-    setUser(null);
-    setError(null);
-  }, []);
+  const expireSession = useCallback(
+    (authId: string, sessionId: string): void => {
+      setSession((current) =>
+        current?.user.auth_id === authId &&
+        current.id === sessionId
+          ? null
+          : current
+      );
+    },
+    []
+  );
 
   async function login(input: LoginInput): Promise<void> {
-    await authApi.login(input);
+    const currentUser = await authApi.login(input);
 
-    const currentUser = await authApi.getCurrentUser();
-
-    setUser(currentUser);
+    setSession(createSession(currentUser));
     setError(null);
   }
 
@@ -85,14 +102,34 @@ function AuthProvider({
   }
 
   async function logout(): Promise<void> {
-    await authApi.logout();
-    expireSession();
+    if (!session) {
+      return;
+    }
+
+    const authId = session.user.auth_id;
+    const sessionId = session.id;
+
+    try {
+      await authApi.logout(authId);
+      expireSession(authId, sessionId);
+    } catch (error: unknown) {
+      if (
+        error instanceof ApiError &&
+        (error.status === 401 || error.status === 409)
+      ) {
+        expireSession(authId, sessionId);
+        return;
+      }
+
+      throw error;
+    }
   }
 
   return (
     <AuthContext.Provider
       value={{
-        user,
+        user: session?.user ?? null,
+        sessionId: session?.id ?? null,
         isLoading,
         error,
         login,

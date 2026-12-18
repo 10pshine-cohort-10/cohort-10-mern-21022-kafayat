@@ -8,13 +8,14 @@ import type {
 
 export interface AuthContextType {
   user: User | null;
+  sessionId: string | null;
   isLoading: boolean;
   error: string | null;
   login: (input: LoginInput) => Promise<void>;
   signup: (input: SignupInput) => Promise<void>;
   logout: () => Promise<void>;
   retrySession: () => void;
-  expireSession: () => void;
+  expireSession: (authId: string, sessionId: string) => void;
 }
 
 export const AuthContext = createContext<

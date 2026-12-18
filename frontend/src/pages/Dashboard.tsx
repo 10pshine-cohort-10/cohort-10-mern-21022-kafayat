@@ -17,6 +17,9 @@ function Dashboard(): ReactElement {
     isLoading,
     loadError,
     refreshNotes,
+    isMutating,
+    hasPendingCreation,
+    retryCreation,
   } = useNotes();
 
   const { user, logout } = useAuth();
@@ -28,11 +31,15 @@ function Dashboard(): ReactElement {
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [deleteError, setDeleteError] = useState("");
   const [logoutError, setLogoutError] = useState("");
+  const [creationError, setCreationError] = useState("");
+
+  const actionsDisabled =
+    isMutating || isDeleting || isLoggingOut;
 
   const navigate = useNavigate();
 
   async function performDelete(id: string): Promise<void> {
-    if (isDeleting || isLoggingOut) {
+    if (actionsDisabled) {
       return;
     }
 
@@ -63,8 +70,7 @@ function Dashboard(): ReactElement {
 
   function handleDelete(id: string): void {
     if (
-      isDeleting ||
-      isLoggingOut ||
+      actionsDisabled ||
       isLoading ||
       loadError
     ) {
@@ -80,8 +86,26 @@ function Dashboard(): ReactElement {
     }
   }
 
+  async function handleRetryCreation(): Promise<void> {
+    if (actionsDisabled || isLoading || loadError) {
+      return;
+    }
+
+    setCreationError("");
+
+    try {
+      const success = await retryCreation();
+
+      if (!success) {
+        throw new Error("No pending creation was recovered.");
+      }
+    } catch (error: unknown) {
+      setCreationError(getErrorMessage(error));
+    }
+  }
+
   async function handleLogout(): Promise<void> {
-    if (isLoggingOut || isDeleting) {
+    if (actionsDisabled) {
       return;
     }
 
@@ -106,7 +130,7 @@ function Dashboard(): ReactElement {
         <button
           type="button"
           className="logout-button"
-          disabled={isLoggingOut || isDeleting}
+          disabled={actionsDisabled}
           onClick={() => void handleLogout()}
         >
           {isLoggingOut ? "Logging out..." : "Logout"}
@@ -123,7 +147,7 @@ function Dashboard(): ReactElement {
             <p>Welcome, {user?.name}.</p>
           </div>
 
-          {!loadError && !isLoading && !isLoggingOut && !isDeleting && (
+          {!loadError && !isLoading && !actionsDisabled && !hasPendingCreation && (
             <Link
               to="/notes/new"
               className="new-note-button"
@@ -132,6 +156,31 @@ function Dashboard(): ReactElement {
             </Link>
           )}
         </div>
+
+        {hasPendingCreation && (
+          <div className="form-error" role="alert">
+            <p>
+              A previous note creation is unresolved.
+              Retry the original save before creating another note.
+            </p>
+            <button
+              type="button"
+              className="new-note-button"
+              disabled={
+                actionsDisabled || isLoading || Boolean(loadError)
+              }
+              onClick={() => void handleRetryCreation()}
+            >
+              {isMutating ? "Saving..." : "Retry original save"}
+            </button>
+          </div>
+        )}
+
+        {creationError && (
+          <p className="form-error" role="alert">
+            {creationError}
+          </p>
+        )}
 
         {logoutError && (
           <p className="form-error" role="alert">
@@ -150,7 +199,7 @@ function Dashboard(): ReactElement {
             <button
               type="button"
               className="new-note-button"
-              disabled={isLoggingOut || isDeleting}
+              disabled={actionsDisabled}
               onClick={refreshNotes}
             >
               Retry loading
@@ -166,7 +215,7 @@ function Dashboard(): ReactElement {
               <button
                 type="button"
                 className="delete-button"
-                disabled={isDeleting || isLoggingOut || isLoading}
+                disabled={actionsDisabled || isLoading}
                 onClick={() =>
                   void performDelete(pendingDeleteId)
                 }
@@ -183,7 +232,7 @@ function Dashboard(): ReactElement {
               <h2>No notes yet</h2>
               <p>Create your first note to get started.</p>
 
-              {!isLoggingOut && !isDeleting && (
+              {!actionsDisabled && !hasPendingCreation && (
                 <Link
                   to="/notes/new"
                   className="new-note-button"
@@ -199,6 +248,7 @@ function Dashboard(): ReactElement {
                   key={note.id}
                   note={note}
                   onDelete={handleDelete}
+                  disabled={actionsDisabled}
                 />
               ))}
             </div>

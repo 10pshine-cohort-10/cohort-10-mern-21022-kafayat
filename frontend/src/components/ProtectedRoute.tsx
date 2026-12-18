@@ -5,14 +5,14 @@ import { useAuth } from "../hooks/useAuth";
 import NotesProvider from "../context/NotesProvider";
 
 function ProtectedRoute(): ReactElement {
-  const { user } = useAuth();
+  const { user, sessionId } = useAuth();
 
-  if (!user) {
+  if (!user || !sessionId) {
     return <Navigate to="/login" replace />;
   }
 
   return (
-    <NotesProvider key={user.id}>
+    <NotesProvider key={sessionId}>
       <Outlet />
     </NotesProvider>
   );

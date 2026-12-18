@@ -22,7 +22,13 @@ function EditorForm({
   existingNote,
 }: EditorFormProps): ReactElement {
   const navigate = useNavigate();
-  const { addNote, updateNote } = useNotes();
+  const {
+    addNote,
+    updateNote,
+    isMutating,
+    hasPendingCreation,
+    retryCreation,
+  } = useNotes();
 
   const [title, setTitle] = useState(
     existingNote?.title ?? ""
@@ -37,13 +43,38 @@ function EditorForm({
   const [isSaving, setIsSaving] = useState(false);
 
   const isEditing = Boolean(existingNote);
+  const isBusy = isSaving || isMutating;
+  const creationPending = !isEditing && hasPendingCreation;
+
+  async function handleRetryCreation(): Promise<void> {
+    if (isBusy) {
+      return;
+    }
+
+    setIsSaving(true);
+    setSaveError("");
+
+    try {
+      const success = await retryCreation();
+
+      if (!success) {
+        throw new Error("Unable to recover the previous save.");
+      }
+
+      navigate("/dashboard");
+    } catch (error: unknown) {
+      setSaveError(getErrorMessage(error));
+    } finally {
+      setIsSaving(false);
+    }
+  }
 
   async function handleSubmit(
     event: FormEvent<HTMLFormElement>
   ): Promise<void> {
     event.preventDefault();
 
-    if (isSaving) {
+    if (isBusy) {
       return;
     }
 
@@ -112,9 +143,9 @@ function EditorForm({
       <Link
         to="/dashboard"
         className="back-link"
-        aria-disabled={isSaving}
+        aria-disabled={isBusy}
         onClick={(event) => {
-          if (isSaving) {
+          if (isBusy) {
             event.preventDefault();
           }
         }}
@@ -127,7 +158,7 @@ function EditorForm({
 
         <form
           noValidate
-          aria-busy={isSaving}
+          aria-busy={isBusy}
           onSubmit={(event) => void handleSubmit(event)}
         >
           <div className="editor-field">
@@ -141,7 +172,7 @@ function EditorForm({
               placeholder="Enter note title"
               maxLength={255}
               required
-              disabled={isSaving}
+              disabled={isBusy}
               aria-invalid={Boolean(errors.title)}
               aria-describedby={
                 errors.title ? "title-error" : undefined
@@ -165,7 +196,7 @@ function EditorForm({
             <RichTextEditor
               content={content}
               onChange={setContent}
-              disabled={isSaving}
+              disabled={isBusy}
               invalid={Boolean(errors.content)}
               describedBy={
                 errors.content ? "content-error" : undefined
@@ -183,6 +214,22 @@ function EditorForm({
             )}
           </div>
 
+          {creationPending && (
+            <div className="editor-error" role="alert">
+              <p>
+                A previous creation is unresolved.
+                Retry the original save to avoid duplicates.
+              </p>
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() => void handleRetryCreation()}
+              >
+                Retry original save
+              </button>
+            </div>
+          )}
+
           {saveError && (
             <p className="editor-error" role="alert">
               {saveError}
@@ -193,9 +240,9 @@ function EditorForm({
             <Link
               to="/dashboard"
               className="cancel-button"
-              aria-disabled={isSaving}
+              aria-disabled={isBusy}
               onClick={(event) => {
-                if (isSaving) {
+                if (isBusy) {
                   event.preventDefault();
                 }
               }}
@@ -206,7 +253,7 @@ function EditorForm({
             <button
               type="submit"
               className="save-button"
-              disabled={isSaving}
+              disabled={isBusy}
             >
               {isSaving
                 ? "Saving..."
