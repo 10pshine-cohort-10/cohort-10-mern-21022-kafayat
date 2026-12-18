@@ -7,6 +7,7 @@ export interface User {
 }
 
 export interface UserWithPassword extends User {
+  auth_id: string;
   password_hash: string;
 }
 
@@ -18,4 +19,5 @@ export interface CreateUserInput {
 
 export interface AuthenticatedUser {
   id: number;
+  auth_id: string;
 }

@@ -8,6 +8,10 @@ A full-stack notes management application designed to allow authenticated users 
 - Backend: Node.js, Express, TypeScript
 - Database: PostgreSQL
 - Database Driver: node-postgres (pg)
+- Authentication: JWT and bcrypt
+- Validation: Zod
+- Logging: Pino
+- Rate Limiting: Express Rate Limit
 - Version Control: Git and GitHub
 
 ## Prerequisites
@@ -87,13 +91,27 @@ DB_PORT=5432
 DB_NAME=internship_notes_app
 DB_USER=notes_app_user
 DB_PASSWORD=your_database_password
+
+JWT_SECRET=your_secure_jwt_secret
+FRONTEND_URL=http://localhost:5173
+NODE_ENV=development
 ```
 
-Replace the placeholder password with the password assigned to `notes_app_user`.
+Replace the database password placeholder with the password assigned to `notes_app_user`.
+
+Generate a cryptographically random JWT signing secret:
+
+```bash
+node -e "console.log(require('node:crypto').randomBytes(64).toString('hex'))"
+```
+
+Copy the generated value into `JWT_SECRET` in the `.env` file.
+
+The JWT secret must contain at least 32 UTF-8 bytes and must not be the example placeholder. The application rejects missing or invalid secrets during startup.
 
 Only runtime database credentials should be used in the backend configuration.
 
-Never commit the `.env` file or actual database credentials.
+Never commit the `.env` file, actual database credentials, or JWT signing secrets.
 
 ### 3. Apply the database migration
 
@@ -114,6 +132,8 @@ The migration creates:
 The schema enforces unique email addresses, valid note ownership, and cascading deletion.
 
 Apply the initial migration only once to a newly created database.
+Apply migration 002 once, using the migration role, before starting the updated authentication backend.
+psql -h localhost -p 5432 -U notes_app_migrator -d internship_notes_app -v ON_ERROR_STOP=1 -f migrations/002_add_user_identity.sql
 
 ### 4. Grant runtime permissions
 
@@ -145,7 +165,7 @@ After completing the database setup, run the following command inside the backen
 npm run dev
 ```
 
-Expected output:
+Expected startup log messages:
 
 ```text
 PostgreSQL connected successfully
@@ -153,6 +173,8 @@ Server running on port 5000
 ```
 
 The backend verifies database connectivity before accepting HTTP requests. If the database connection or startup query fails, the application terminates with a nonzero exit code.
+
+The startup connectivity check does not verify all required schema objects or runtime permissions. Complete the migration and permission setup before serving application traffic.
 
 The database pool enforces a five-second connection timeout and a five-second client-side query timeout.
 
@@ -170,6 +192,78 @@ npm run dev
 
 The frontend runs on http://localhost:5173 by default.
 
+## Authentication API
+
+| Method | Endpoint | Authentication required |
+| --- | --- | --- |
+| POST | /api/auth/signup | No |
+| POST | /api/auth/login | No |
+| POST | /api/auth/logout | No |
+| GET | /api/auth/me | Yes |
+
+Passwords are hashed using bcrypt before storage.
+
+Successful login sets an HttpOnly authentication cookie containing a signed JWT. Authentication tokens expire after one hour.
+
+## Security and Deployment Considerations
+
+### Authentication rate limiting
+
+Authentication endpoints enforce the following per-client-IP limits:
+
+- Login: 10 requests per 15 minutes.
+- Signup: 5 requests per hour.
+
+Requests exceeding these limits receive HTTP 429.
+
+The current implementation uses an in-memory rate-limit store suitable for single-process development. Counters reset when the application restarts.
+
+Multi-instance deployments should configure a shared rate-limit store or appropriate trusted ingress controls. Reverse-proxy deployments must configure trusted proxy handling correctly before relying on client-IP rate limiting.
+TRUST_PROXY_HOPS defaults to 0 for direct connections. Configure it only when the deployment topology guarantees the expected number of trusted proxy hops and prevents clients from bypassing trusted proxies or spoofing forwarding headers.
+
+Incorrect proxy trust can cause shared rate-limit quotas or allow clients to spoof their source IP.
+### JWT identity continuity
+
+JWT subjects contain randomly generated authentication UUIDs rather than integer database IDs.
+
+Authentication middleware resolves the UUID to an existing user before granting access. Integer IDs remain in use for database relationships.
+
+Reassigning an integer ID to another account does not transfer the previous account's authentication UUID.
+
+Authentication UUIDs must not be reassigned between accounts. Signing-key rotation remains necessary when restoring compromised authentication state or invalidating existing sessions.
+
+Legacy integer-subject tokens are rejected by the updated backend, requiring users to log in again.
+
+### Email ownership verification
+
+Signup validates email format but does not verify mailbox ownership.
+
+Email verification and account recovery are not currently implemented and remain future security enhancements.
+
+### Account enumeration
+
+Duplicate signup requests return HTTP 409 to provide registration feedback.
+
+This behavior reveals whether a normalized email address is registered. It is a current usability and security trade-off that should be reconsidered for deployments requiring account-membership privacy.
+
+Login failures use a generic error message.
+
+### Session logout
+
+Logout clears the browser authentication cookie.
+
+The current stateless JWT implementation does not revoke independently retained copies of authentication tokens. Such tokens remain valid until expiration or signing-key invalidation.
+
+Server-side session revocation is a potential future security enhancement.
+
+### Production cookies and CORS
+
+Production deployments must use HTTPS and set `NODE_ENV=production`.
+
+Configure `FRONTEND_URL` to the exact trusted frontend origin.
+
+The authentication cookie uses `SameSite=Strict`. Deploy the frontend and backend in a compatible same-site topology.
+
 ## Build
 
 Run the following command inside the respective frontend or backend directory:
@@ -186,6 +280,8 @@ npm run build
 
 Feature branches require CodeRabbit and mentor reviews before merging into the designated target branch.
 
+Dependent feature branches may be developed before preceding pull requests are merged. Their dependencies and required merge order must be documented.
+
 ## Project Status
 
 ### Implemented
@@ -201,13 +297,17 @@ Feature branches require CodeRabbit and mentor reviews before merging into the d
 - Database connection and query timeouts.
 - Separation of migration and runtime database roles.
 - Restricted runtime database permissions.
+- Backend authentication and authorization.
+- Password hashing and JWT cookie authentication.
+- Authentication request validation.
+- Structured logging with Pino.
+- Global exception handling.
+- Authentication rate limiting.
 
 ### Planned
 
-- Backend authentication and authorization.
 - Notes CRUD APIs.
 - Frontend and backend API integration.
-- Structured logging with Pino.
-- Global exception handling.
 - Automated backend and frontend testing.
 - SonarQube integration.
+- Additional production security hardening.

@@ -18,8 +18,19 @@ const passwordSchema = z
 
 export const signupSchema = z
   .object({
-    name: z.string().trim().min(2).max(100),
+    name: z
+      .string()
+      .trim()
+      .min(2)
+      .max(100)
+      .refine(
+        (name: string): boolean =>
+          !name.includes("\u0000"),
+        "Name must not contain NUL characters."
+      ),
+
     email: emailSchema,
+
     password: passwordSchema
       .regex(/[A-Z]/, "Include an uppercase letter.")
       .regex(/[a-z]/, "Include a lowercase letter.")

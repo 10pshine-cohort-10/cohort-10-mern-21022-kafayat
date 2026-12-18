@@ -47,28 +47,34 @@ function sanitizeContent(content: string): string {
 }
 
 export async function createNote(
-  userId: number,
+  authId: string,
   input: CreateNoteInput
 ): Promise<Note> {
-  return noteRepository.createNote(userId, {
+  const note = await noteRepository.createNote(authId, {
     title: input.title,
     content: sanitizeContent(input.content),
   });
+
+  if (!note) {
+    throw new AppError("Authentication required.", 401);
+  }
+
+  return note;
 }
 
 export async function getNotes(
-  userId: number
+  authId: string
 ): Promise<Note[]> {
-  return noteRepository.findNotesByUserId(userId);
+  return noteRepository.findNotesByAuthId(authId);
 }
 
 export async function getNoteById(
   noteId: number,
-  userId: number
+  authId: string
 ): Promise<Note> {
   const note = await noteRepository.findNoteById(
     noteId,
-    userId
+    authId
   );
 
   if (!note) {
@@ -80,12 +86,12 @@ export async function getNoteById(
 
 export async function updateNote(
   noteId: number,
-  userId: number,
+  authId: string,
   input: UpdateNoteInput
 ): Promise<Note> {
   const note = await noteRepository.updateNote(
     noteId,
-    userId,
+    authId,
     {
       title: input.title,
       content: sanitizeContent(input.content),
@@ -101,11 +107,11 @@ export async function updateNote(
 
 export async function deleteNote(
   noteId: number,
-  userId: number
+  authId: string
 ): Promise<void> {
   const deleted = await noteRepository.deleteNote(
     noteId,
-    userId
+    authId
   );
 
   if (!deleted) {

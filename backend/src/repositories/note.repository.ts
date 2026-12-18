@@ -7,36 +7,37 @@ import type {
 } from "../types/note";
 
 export async function createNote(
-  userId: number,
+  authId: string,
   input: CreateNoteInput
-): Promise<Note> {
+): Promise<Note | null> {
   const result = await pool.query<Note>(
     `INSERT INTO public.notes (user_id, title, content)
-     VALUES ($1, $2, $3)
+     SELECT id, $2, $3
+     FROM public.users
+     WHERE auth_id = $1
+     FOR SHARE
      RETURNING id, user_id, title, content,
                created_at, updated_at`,
-    [userId, input.title, input.content]
+    [authId, input.title, input.content]
   );
 
-  const note = result.rows[0];
-
-  if (!note) {
-    throw new Error("Failed to create note.");
-  }
-
-  return note;
+  return result.rows[0] ?? null;
 }
 
-export async function findNotesByUserId(
-  userId: number
+export async function findNotesByAuthId(
+  authId: string
 ): Promise<Note[]> {
   const result = await pool.query<Note>(
     `SELECT id, user_id, title, content,
             created_at, updated_at
      FROM public.notes
-     WHERE user_id = $1
+     WHERE user_id = (
+       SELECT id
+       FROM public.users
+       WHERE auth_id = $1
+     )
      ORDER BY updated_at DESC, id DESC`,
-    [userId]
+    [authId]
   );
 
   return result.rows;
@@ -44,14 +45,19 @@ export async function findNotesByUserId(
 
 export async function findNoteById(
   noteId: number,
-  userId: number
+  authId: string
 ): Promise<Note | null> {
   const result = await pool.query<Note>(
     `SELECT id, user_id, title, content,
             created_at, updated_at
      FROM public.notes
-     WHERE id = $1 AND user_id = $2`,
-    [noteId, userId]
+     WHERE id = $1
+       AND user_id = (
+         SELECT id
+         FROM public.users
+         WHERE auth_id = $2
+       )`,
+    [noteId, authId]
   );
 
   return result.rows[0] ?? null;
@@ -59,7 +65,7 @@ export async function findNoteById(
 
 export async function updateNote(
   noteId: number,
-  userId: number,
+  authId: string,
   input: UpdateNoteInput
 ): Promise<Note | null> {
   const result = await pool.query<Note>(
@@ -67,10 +73,16 @@ export async function updateNote(
      SET title = $3,
          content = $4,
          updated_at = CURRENT_TIMESTAMP
-     WHERE id = $1 AND user_id = $2
+     WHERE id = $1
+       AND user_id = (
+         SELECT id
+         FROM public.users
+         WHERE auth_id = $2
+         FOR SHARE
+       )
      RETURNING id, user_id, title, content,
                created_at, updated_at`,
-    [noteId, userId, input.title, input.content]
+    [noteId, authId, input.title, input.content]
   );
 
   return result.rows[0] ?? null;
@@ -78,12 +90,18 @@ export async function updateNote(
 
 export async function deleteNote(
   noteId: number,
-  userId: number
+  authId: string
 ): Promise<boolean> {
   const result = await pool.query(
     `DELETE FROM public.notes
-     WHERE id = $1 AND user_id = $2`,
-    [noteId, userId]
+     WHERE id = $1
+       AND user_id = (
+         SELECT id
+         FROM public.users
+         WHERE auth_id = $2
+         FOR SHARE
+       )`,
+    [noteId, authId]
   );
 
   return (result.rowCount ?? 0) > 0;

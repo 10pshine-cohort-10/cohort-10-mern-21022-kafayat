@@ -1,4 +1,4 @@
-﻿import {
+import {
   Request,
   Response,
   NextFunction,
@@ -13,20 +13,31 @@ import {
   AUTH_COOKIE_NAME,
 } from "../config/auth";
 
+import {
+  findUserByAuthId,
+} from "../repositories/user.repository";
+
 import { AppError } from "../utils/app-error";
 
-export function authenticate(
+const UUID_PATTERN: RegExp =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+export async function authenticate(
   req: Request,
   _res: Response,
   next: NextFunction
-): void {
+): Promise<void> {
   const token: unknown =
     req.cookies?.[AUTH_COOKIE_NAME];
 
   if (typeof token !== "string" || !token) {
-    next(new AppError("Authentication required.", 401));
+    next(
+      new AppError("Authentication required.", 401)
+    );
     return;
   }
+
+  let authId: string;
 
   try {
     const decoded = jwt.verify(token, JWT_SECRET, {
@@ -38,26 +49,34 @@ export function authenticate(
     if (
       typeof decoded === "string" ||
       typeof decoded.sub !== "string" ||
-      !/^[1-9]\d*$/.test(decoded.sub)
+      !UUID_PATTERN.test(decoded.sub)
     ) {
-      throw new Error("Invalid token payload.");
+      throw new Error("Invalid token subject.");
     }
 
-    const userId: number = Number(decoded.sub);
-
-    if (
-      !Number.isSafeInteger(userId) ||
-      userId > 2147483647
-    ) {
-      throw new Error("Invalid user ID.");
-    }
-
-    req.user = { id: userId };
-
-    next();
+    authId = decoded.sub;
   } catch {
     next(
       new AppError("Invalid or expired session.", 401)
     );
+    return;
   }
+
+  try {
+    const user = await findUserByAuthId(authId);
+
+    if (!user) {
+      next(
+        new AppError("Invalid or expired session.", 401)
+      );
+      return;
+    }
+
+    req.user = { id: user.id, auth_id: user.auth_id };
+  } catch (error: unknown) {
+    next(error);
+    return;
+  }
+
+  next();
 }
