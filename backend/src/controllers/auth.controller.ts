@@ -1,4 +1,4 @@
-﻿import {
+import {
   Request,
   Response,
   NextFunction,
@@ -105,7 +105,7 @@ export async function getMe(
     }
 
     const user = await authService.getCurrentUser(
-      req.user.id
+      req.user.auth_id
     );
 
     res.status(200).json({

@@ -1,4 +1,4 @@
-﻿import {
+import {
   Request,
   Response,
   NextFunction,
@@ -72,7 +72,7 @@ export async function authenticate(
       return;
     }
 
-    req.user = { id: user.id };
+    req.user = { id: user.id, auth_id: user.auth_id };
   } catch (error: unknown) {
     next(error);
     return;

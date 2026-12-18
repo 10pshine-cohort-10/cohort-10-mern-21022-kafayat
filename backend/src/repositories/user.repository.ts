@@ -25,15 +25,15 @@ export async function findUserByEmail(
   }
 }
 
-export async function findUserById(
-  id: number
+export async function findUserProfileByAuthId(
+  authId: string
 ): Promise<User | null> {
   try {
     const result = await pool.query<User>(
       `SELECT id, name, email, created_at, updated_at
        FROM public.users
-       WHERE id = $1`,
-      [id]
+       WHERE auth_id = $1`,
+      [authId]
     );
 
     return result.rows[0] ?? null;
@@ -47,7 +47,7 @@ export async function findUserByAuthId(
 ): Promise<AuthenticatedUser | null> {
   try {
     const result = await pool.query<AuthenticatedUser>(
-      `SELECT id
+      `SELECT id, auth_id
        FROM public.users
        WHERE auth_id = $1`,
       [authId]

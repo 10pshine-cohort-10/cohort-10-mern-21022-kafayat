@@ -19,4 +19,5 @@ export interface CreateUserInput {
 
 export interface AuthenticatedUser {
   id: number;
+  auth_id: string;
 }

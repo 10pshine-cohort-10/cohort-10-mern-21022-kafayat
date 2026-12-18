@@ -1,4 +1,4 @@
-﻿import bcrypt from "bcrypt";
+import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
 
 import {
@@ -11,7 +11,7 @@ import {
 import {
   createUser,
   findUserByEmail,
-  findUserById,
+  findUserProfileByAuthId,
 } from "../repositories/user.repository";
 
 import {
@@ -122,10 +122,10 @@ export async function login(
 }
 
 export async function getCurrentUser(
-  userId: number
+  authId: string
 ): Promise<User> {
   try {
-    const user = await findUserById(userId);
+    const user = await findUserProfileByAuthId(authId);
 
     if (!user) {
       throw new AppError("User not found.", 404);
