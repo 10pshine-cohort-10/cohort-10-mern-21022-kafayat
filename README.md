@@ -1,12 +1,17 @@
 # Notes App
 
-A full-stack notes management application that allows authenticated users to create, edit, and delete personal notes.
+A full-stack notes management application designed to allow authenticated users to create, edit, and delete personal notes.
 
 ## Technology Stack
 
 - Frontend: React, TypeScript, Vite
 - Backend: Node.js, Express, TypeScript
 - Database: PostgreSQL
+- Database Driver: node-postgres (pg)
+- Authentication: JWT and bcrypt
+- Validation: Zod
+- Logging: Pino
+- Rate Limiting: Express Rate Limit
 - Version Control: Git and GitHub
 
 ## Prerequisites
@@ -16,7 +21,60 @@ A full-stack notes management application that allows authenticated users to cre
 - PostgreSQL
 - Git
 
-## Backend Setup
+## Database Setup
+
+Ensure PostgreSQL is installed and running.
+
+The application follows the principle of least privilege by separating database migration and runtime responsibilities.
+
+| Role | Responsibility |
+| --- | --- |
+| postgres | Database administration |
+| notes_app_migrator | Schema migrations and table ownership |
+| notes_app_user | Application CRUD operations |
+
+### 1. Create the database and roles
+
+Connect to PostgreSQL as an administrator:
+
+```bash
+psql -U postgres
+```
+
+Execute the following commands:
+
+```sql
+CREATE DATABASE internship_notes_app;
+
+CREATE ROLE notes_app_migrator WITH LOGIN;
+
+CREATE ROLE notes_app_user WITH LOGIN;
+
+\password notes_app_migrator
+
+\password notes_app_user
+
+GRANT CONNECT ON DATABASE internship_notes_app
+TO notes_app_migrator, notes_app_user;
+
+\c internship_notes_app
+
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+
+GRANT USAGE, CREATE ON SCHEMA public
+TO notes_app_migrator;
+
+GRANT USAGE ON SCHEMA public
+TO notes_app_user;
+```
+
+Choose separate secure passwords for both roles.
+
+Exit PostgreSQL using `\q`.
+
+### 2. Configure the backend
+
+From the project root:
 
 ```bash
 cd backend
@@ -25,11 +83,102 @@ npm ci
 
 Create a `.env` file using `.env.example` as a template.
 
+```dotenv
+PORT=5000
+
+DB_HOST=localhost
+DB_PORT=5432
+DB_NAME=internship_notes_app
+DB_USER=notes_app_user
+DB_PASSWORD=your_database_password
+
+JWT_SECRET=your_secure_jwt_secret
+FRONTEND_URL=http://localhost:5173
+NODE_ENV=development
+```
+
+Replace the database password placeholder with the password assigned to `notes_app_user`.
+
+Generate a cryptographically random JWT signing secret:
+
+```bash
+node -e "console.log(require('node:crypto').randomBytes(64).toString('hex'))"
+```
+
+Copy the generated value into `JWT_SECRET` in the `.env` file.
+
+The JWT secret must contain at least 32 UTF-8 bytes and must not be the example placeholder. The application rejects missing or invalid secrets during startup.
+
+Only runtime database credentials should be used in the backend configuration.
+
+Never commit the `.env` file, actual database credentials, or JWT signing secrets.
+
+### 3. Apply the database migration
+
+From the backend directory, execute the migration using the dedicated migration role:
+
+```bash
+psql -h localhost -p 5432 -U notes_app_migrator -d internship_notes_app -v ON_ERROR_STOP=1 -f migrations/001_initial_schema.sql
+```
+
+Enter the migration role's password when prompted.
+
+The migration creates:
+
+- `users`: Stores user account information.
+- `notes`: Stores personal notes and their ownership.
+- An index on `notes.user_id` for efficient user-specific queries.
+
+The schema enforces unique email addresses, valid note ownership, and cascading deletion.
+
+Apply the initial migration only once to a newly created database.
+Apply migration 002 once, using the migration role, before starting the updated authentication backend.
+psql -h localhost -p 5432 -U notes_app_migrator -d internship_notes_app -v ON_ERROR_STOP=1 -f migrations/002_add_user_identity.sql
+
+### 4. Grant runtime permissions
+
+Connect using the migration role:
+
+```bash
+psql -h localhost -p 5432 -U notes_app_migrator -d internship_notes_app
+```
+
+Grant the runtime role the required application permissions:
+
+```sql
+GRANT SELECT, INSERT, UPDATE, DELETE
+ON TABLE public.users, public.notes
+TO notes_app_user;
+```
+
+Exit PostgreSQL using `\q`.
+
+The runtime role can perform CRUD operations on application tables but cannot create objects in the public schema, alter application tables, or drop them.
+
+Future migrations must explicitly grant the required runtime permissions on newly created tables.
+
+## Backend Setup
+
+After completing the database setup, run the following command inside the backend directory:
+
 ```bash
 npm run dev
 ```
 
-The backend runs on port 5000 by default.
+Expected startup log messages:
+
+```text
+PostgreSQL connected successfully
+Server running on port 5000
+```
+
+The backend verifies database connectivity before accepting HTTP requests. If the database connection or startup query fails, the application terminates with a nonzero exit code.
+
+The startup connectivity check does not verify all required schema objects or runtime permissions. Complete the migration and permission setup before serving application traffic.
+
+The database pool enforces a five-second connection timeout and a five-second client-side query timeout.
+
+The backend runs on port 5000 by default, unless overridden through the `PORT` environment variable.
 
 ## Frontend Setup
 
@@ -43,6 +192,127 @@ npm run dev
 
 The frontend runs on http://localhost:5173 by default.
 
+## Authentication API
+
+| Method | Endpoint | Authentication required |
+| --- | --- | --- |
+| POST | /api/auth/signup | No |
+| POST | /api/auth/login | No |
+| POST | /api/auth/logout | No |
+| GET | /api/auth/me | Yes |
+
+Passwords are hashed using bcrypt before storage.
+
+Successful login sets an HttpOnly authentication cookie containing a signed JWT. Authentication tokens expire after one hour.
+
+
+## Notes API
+
+All Notes endpoints require authentication.
+
+| Method | Endpoint | Description |
+| --- | --- | --- |
+| POST | /api/notes | Create a note |
+| GET | /api/notes | List notes with pagination |
+| GET | /api/notes/:id | Retrieve a note |
+| PUT | /api/notes/:id | Update a note |
+| DELETE | /api/notes/:id | Delete a note |
+
+### Resource limits
+
+- Maximum 100 notes per account.
+- Maximum 255 characters per note title.
+- Maximum 100,000 input characters per note body.
+- Default page size: 20 notes.
+- Maximum page size: 50 notes.
+- Valid page numbers: 1 through 1000.
+- NUL characters are rejected in titles and content.
+
+Example:
+
+`GET /api/notes?page=1&limit=20`
+
+The response contains a notes array in `data` and
+pagination metadata in `pagination`, including `page`,
+`limit`, and `hasMore`.
+
+Invalid pagination parameters return HTTP 400.
+Creation beyond the account quota returns HTTP 409.
+
+Note creation uses a PostgreSQL transaction and an
+account-row lock to serialize concurrent creation
+requests for the same account.
+
+Existing accounts above the quota retain their notes
+but cannot create additional notes until their
+collection falls below the limit.
+
+The quota applies to application-mediated creation.
+Offset pagination may shift when notes are concurrently
+created, updated, or deleted.
+
+These limits reduce per-account resource consumption
+but do not replace production request throttling,
+monitoring, or infrastructure capacity controls.
+## Security and Deployment Considerations
+
+### Authentication rate limiting
+
+Authentication endpoints enforce the following per-client-IP limits:
+
+- Login: 10 requests per 15 minutes.
+- Signup: 5 requests per hour.
+
+Requests exceeding these limits receive HTTP 429.
+
+The current implementation uses an in-memory rate-limit store suitable for single-process development. Counters reset when the application restarts.
+
+Multi-instance deployments should configure a shared rate-limit store or appropriate trusted ingress controls. Reverse-proxy deployments must configure trusted proxy handling correctly before relying on client-IP rate limiting.
+TRUST_PROXY_HOPS defaults to 0 for direct connections. Configure it only when the deployment topology guarantees the expected number of trusted proxy hops and prevents clients from bypassing trusted proxies or spoofing forwarding headers.
+
+Incorrect proxy trust can cause shared rate-limit quotas or allow clients to spoof their source IP.
+### JWT identity continuity
+
+JWT subjects contain randomly generated authentication UUIDs rather than integer database IDs.
+
+Authentication middleware resolves the UUID to an existing user before granting access. Integer IDs remain in use for database relationships.
+
+Reassigning an integer ID to another account does not transfer the previous account's authentication UUID.
+
+Authentication UUIDs must not be reassigned between accounts. Signing-key rotation remains necessary when restoring compromised authentication state or invalidating existing sessions.
+
+Legacy integer-subject tokens are rejected by the updated backend, requiring users to log in again.
+
+### Email ownership verification
+
+Signup validates email format but does not verify mailbox ownership.
+
+Email verification and account recovery are not currently implemented and remain future security enhancements.
+
+### Account enumeration
+
+Duplicate signup requests return HTTP 409 to provide registration feedback.
+
+This behavior reveals whether a normalized email address is registered. It is a current usability and security trade-off that should be reconsidered for deployments requiring account-membership privacy.
+
+Login failures use a generic error message.
+
+### Session logout
+
+Logout clears the browser authentication cookie.
+
+The current stateless JWT implementation does not revoke independently retained copies of authentication tokens. Such tokens remain valid until expiration or signing-key invalidation.
+
+Server-side session revocation is a potential future security enhancement.
+
+### Production cookies and CORS
+
+Production deployments must use HTTPS and set `NODE_ENV=production`.
+
+Configure `FRONTEND_URL` to the exact trusted frontend origin.
+
+The authentication cookie uses `SameSite=Strict`. Deploy the frontend and backend in a compatible same-site topology.
+
 ## Build
 
 Run the following command inside the respective frontend or backend directory:
@@ -54,11 +324,43 @@ npm run build
 ## Git Workflow
 
 - `main`: Stable application.
-- `develop`: Integration branch.
+- `develop`: Planned integration branch.
 - `feature/*`: Individual feature development branches.
 
-All feature branches require CodeRabbit and mentor reviews before merging into `develop`.
+Feature branches require CodeRabbit and mentor reviews before merging into the designated target branch.
+
+Dependent feature branches may be developed before preceding pull requests are merged. Their dependencies and required merge order must be documented.
 
 ## Project Status
 
-Initial project setup completed. Database integration, authentication, note management, logging, and testing are planned for subsequent feature branches.
+### Implemented
+
+- Initial frontend and backend setup.
+- Frontend authentication screens.
+- Notes dashboard and rich-text editor.
+- Temporary client-side note management.
+- PostgreSQL database integration.
+- Database connection pooling.
+- Initial database schema and migration.
+- Database connectivity verification during server startup.
+- Database connection and query timeouts.
+- Separation of migration and runtime database roles.
+- Restricted runtime database permissions.
+- Backend authentication and authorization.
+- Password hashing and JWT cookie authentication.
+- Authentication request validation.
+- Structured logging with Pino.
+- Global exception handling.
+- Authentication rate limiting.
+- Authenticated Notes CRUD APIs.
+- UUID-based note ownership enforcement.
+- Server-side HTML sanitization.
+- Per-account note quota and paginated retrieval.
+
+### Planned
+
+
+- Frontend and backend API integration.
+- Automated backend and frontend testing.
+- SonarQube integration.
+- Additional production security hardening.
