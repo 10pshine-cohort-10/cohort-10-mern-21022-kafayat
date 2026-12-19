@@ -18,7 +18,8 @@ export interface NotesContextType {
   updateNote: (
     id: string,
     title: string,
-    content: string
+    content: string,
+    revision: number
   ) => Promise<boolean>;
 
   deleteNote: (id: string) => Promise<boolean>;

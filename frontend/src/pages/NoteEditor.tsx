@@ -1,13 +1,19 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import type { ReactElement, FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 
 import RichTextEditor from "../components/RichTextEditor";
 import { useNotes } from "../hooks/useNotes";
-import { getErrorMessage } from "../api/client";
+import { ApiError, getErrorMessage } from "../api/client";
+
+import { useAuth } from "../hooks/useAuth";
+import { getNote } from "../api/notes.api";
 
 import type { Note } from "../types/note";
 import "../styles/editor.css";
+
+type Draft = { title: string; content: string; revision: number };
+const drafts = new Map<string, Draft>();
 
 interface EditorErrors {
   title?: string;
@@ -22,6 +28,10 @@ function EditorForm({
   existingNote,
 }: EditorFormProps): ReactElement {
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const draftKey = `${user?.auth_id}:${existingNote?.id ?? "new"}`;
+  const [initial] = useState(() => drafts.get(draftKey));
+  const [revision] = useState(initial?.revision ?? existingNote?.revision ?? 0);
   const {
     addNote,
     updateNote,
@@ -31,11 +41,11 @@ function EditorForm({
   } = useNotes();
 
   const [title, setTitle] = useState(
-    existingNote?.title ?? ""
+    initial?.title ?? existingNote?.title ?? ""
   );
 
   const [content, setContent] = useState(
-    existingNote?.content ?? ""
+    initial?.content ?? existingNote?.content ?? ""
   );
 
   const [errors, setErrors] = useState<EditorErrors>({});
@@ -61,6 +71,7 @@ function EditorForm({
         throw new Error("Unable to recover the previous save.");
       }
 
+      drafts.delete(draftKey);
       navigate("/dashboard");
     } catch (error: unknown) {
       setSaveError(getErrorMessage(error));
@@ -120,7 +131,8 @@ function EditorForm({
         ? await updateNote(
             existingNote.id,
             title.trim(),
-            content
+            content,
+            revision
           )
         : await addNote(title.trim(), content);
 
@@ -130,6 +142,7 @@ function EditorForm({
         );
       }
 
+      drafts.delete(draftKey);
       navigate("/dashboard");
     } catch (error: unknown) {
       setSaveError(getErrorMessage(error));
@@ -155,6 +168,17 @@ function EditorForm({
 
       <section className="editor-card">
         <h1>{isEditing ? "Edit Note" : "Create Note"}</h1>
+        {initial && <p role="status">Recovered unsaved draft.</p>}
+        {existingNote && revision !== existingNote.revision && (
+          <p role="alert">This draft is based on an older revision. Copy your changes before discarding the draft to load the latest version.</p>
+        )}
+        {existingNote && <button type="button" disabled={isBusy} onClick={() => {
+          if (window.confirm("Discard unsaved changes and return to dashboard?")) {
+            drafts.delete(draftKey);
+            navigate("/dashboard");
+          }
+        }}>Discard draft and return</button>}
+
 
         <form
           noValidate
@@ -168,11 +192,14 @@ function EditorForm({
               id="title"
               type="text"
               value={title}
-              onChange={(event) => setTitle(event.target.value)}
+              onChange={(event) => {
+                setTitle(event.target.value);
+                drafts.set(draftKey, { title: event.target.value, content, revision });
+              }}
               placeholder="Enter note title"
               maxLength={255}
               required
-              disabled={isBusy}
+              disabled={isBusy || creationPending}
               aria-invalid={Boolean(errors.title)}
               aria-describedby={
                 errors.title ? "title-error" : undefined
@@ -195,8 +222,11 @@ function EditorForm({
 
             <RichTextEditor
               content={content}
-              onChange={setContent}
-              disabled={isBusy}
+              onChange={(value) => {
+                setContent(value);
+                drafts.set(draftKey, { title, content: value, revision });
+              }}
+              disabled={isBusy || creationPending}
               invalid={Boolean(errors.content)}
               describedBy={
                 errors.content ? "content-error" : undefined
@@ -253,7 +283,7 @@ function EditorForm({
             <button
               type="submit"
               className="save-button"
-              disabled={isBusy}
+              disabled={isBusy || creationPending}
             >
               {isSaving
                 ? "Saving..."
@@ -272,61 +302,30 @@ function EditorForm({
 
 function NoteEditor(): ReactElement {
   const { id } = useParams<{ id: string }>();
-
-  const {
-    notes,
-    isLoading,
-    loadError,
-    refreshNotes,
-  } = useNotes();
-
-  if (isLoading) {
-    return (
-      <main className="editor-container">
-        <p role="status">Loading notes...</p>
-      </main>
-    );
-  }
-
-  if (loadError) {
-    return (
-      <main className="editor-container">
-        <p className="editor-error" role="alert">
-          {loadError}
-        </p>
-
-        <button
-          type="button"
-          className="save-button"
-          onClick={refreshNotes}
-        >
-          Retry loading
-        </button>
-
-        <Link to="/dashboard">Back to Dashboard</Link>
-      </main>
-    );
-  }
-
-  const existingNote = notes.find(
-    (note) => note.id === id
-  );
-
-  if (id && !existingNote) {
-    return (
-      <main className="editor-container">
-        <h1>Note not found</h1>
-        <Link to="/dashboard">Back to Dashboard</Link>
-      </main>
-    );
-  }
-
-  return (
-    <EditorForm
-      key={id ?? "new-note"}
-      existingNote={existingNote}
-    />
-  );
+  const { user, sessionId, expireSession } = useAuth();
+  const { isLoading, loadError, refreshNotes } = useNotes();
+  const authId = user?.auth_id ?? "";
+  const [result, setResult] = useState<{ id: string; note?: Note; error?: string } | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    if (!id) return;
+    const controller = new AbortController();
+    void getNote(authId, id, controller.signal).then((note) => {
+      if (!controller.signal.aborted) setResult({ id, note });
+    }).catch((error: unknown) => {
+      if (controller.signal.aborted) return;
+      if (error instanceof ApiError && (error.status === 401 || (error.status === 409 && error.message.startsWith("The active account has changed.")))) {
+        expireSession(authId, sessionId ?? "");
+      } else {
+        setResult({ id, error: getErrorMessage(error) });
+      }
+    });
+    return () => controller.abort();
+  }, [id, authId, sessionId, expireSession, attempt]);
+  if (isLoading || (id && result?.id !== id)) return <main className="editor-container"><p role="status">Loading note...</p></main>;
+  const error = loadError || (id ? result?.error : undefined);
+  if (error) return <main className="editor-container"><p role="alert">{error}</p><button type="button" onClick={() => { setResult(null); setAttempt(n => n + 1); refreshNotes(); }}>Retry loading</button><Link to="/dashboard">Back to Dashboard</Link></main>;
+  return <EditorForm key={id ?? "new-note"} existingNote={id ? result?.note : undefined} />;
 }
 
 export default NoteEditor;

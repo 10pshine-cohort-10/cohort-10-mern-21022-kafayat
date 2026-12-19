@@ -1,7 +1,7 @@
-
 export interface Note {
   id: number;
   user_id: number;
+  revision: number;
   title: string;
   content: string;
   created_at: Date;
@@ -14,6 +14,7 @@ export interface CreateNoteInput {
 }
 
 export interface UpdateNoteInput {
+  revision: number;
   title: string;
   content: string;
 }

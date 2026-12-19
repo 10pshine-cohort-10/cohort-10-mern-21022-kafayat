@@ -151,7 +151,7 @@ function Signup(): ReactElement {
               id="name"
               type="text"
               value={name}
-              onChange={(event) => setName(event.target.value)}
+              onChange={(event) => { setName(event.target.value); setError(null); }}
               placeholder="Enter your full name"
               autoComplete="name"
               required
@@ -169,7 +169,7 @@ function Signup(): ReactElement {
               id="email"
               type="email"
               value={email}
-              onChange={(event) => setEmail(event.target.value)}
+              onChange={(event) => { setEmail(event.target.value); setError(null); }}
               placeholder="you@example.com"
               autoComplete="email"
               required
@@ -187,7 +187,7 @@ function Signup(): ReactElement {
               id="password"
               type="password"
               value={password}
-              onChange={(event) => setPassword(event.target.value)}
+              onChange={(event) => { setPassword(event.target.value); setError(null); }}
               placeholder="At least 8 characters"
               autoComplete="new-password"
               required
@@ -206,9 +206,7 @@ function Signup(): ReactElement {
               id="confirmPassword"
               type="password"
               value={confirmPassword}
-              onChange={(event) =>
-                setConfirmPassword(event.target.value)
-              }
+              onChange={(event) => { setConfirmPassword(event.target.value); setError(null); }}
               placeholder="Re-enter your password"
               autoComplete="new-password"
               required

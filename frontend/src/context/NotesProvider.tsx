@@ -7,6 +7,9 @@ import * as notesApi from "../api/notes.api";
 import { ApiError, getErrorMessage } from "../api/client";
 import type { Note } from "../types/note";
 
+type Pending = { title: string; content: string; key: string };
+const pendingByAccount = new Map<string, Pending>();
+
 interface NotesProviderProps {
   children: ReactNode;
 }
@@ -23,7 +26,7 @@ function NotesProvider({
   const [attempt, setAttempt] = useState(0);
   const [isMutating, setIsMutating] = useState(false);
   const [hasPendingCreation, setHasPendingCreation] =
-    useState(false);
+    useState(() => pendingByAccount.has(authId));
 
   const active = useRef(false);
   const busy = useRef(false);
@@ -33,7 +36,7 @@ function NotesProvider({
     title: string;
     content: string;
     key: string;
-  } | null>(null);
+  } | null>(pendingByAccount.get(authId) ?? null);
 
   useEffect(() => {
     active.current = true;
@@ -167,6 +170,7 @@ function NotesProvider({
       };
 
       creationAttempt.current = pending;
+      pendingByAccount.set(authId, pending);
       setHasPendingCreation(true);
 
       try {
@@ -178,6 +182,7 @@ function NotesProvider({
         );
 
         creationAttempt.current = null;
+        pendingByAccount.delete(authId);
         if (active.current) {
           setHasPendingCreation(false);
         }
@@ -194,12 +199,13 @@ function NotesProvider({
         if (
           error instanceof ApiError &&
           (
-            [400, 401, 403, 410, 413, 415, 422].includes(error.status) ||
+            [400, 410, 413, 415, 422].includes(error.status) ||
             (error.status === 409 &&
-              error.message === "Maximum of 100 notes per account reached.")
+              ["Maximum of 100 notes per account reached.", "Account creation history limit reached."].includes(error.message))
           )
         ) {
           creationAttempt.current = null;
+        pendingByAccount.delete(authId);
 
           if (active.current) {
             setHasPendingCreation(false);
@@ -224,14 +230,16 @@ function NotesProvider({
   async function updateNote(
     id: string,
     title: string,
-    content: string
+    content: string,
+    revision: number
   ): Promise<boolean> {
     return mutate(async () => {
       const note = await notesApi.updateNote(
         authId,
         id,
         title,
-        content
+        content,
+        revision
       );
 
       if (active.current) {

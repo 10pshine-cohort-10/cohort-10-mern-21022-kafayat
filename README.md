@@ -137,6 +137,7 @@ Apply the remaining migrations once in order before starting the backend.
 psql -h localhost -p 5432 -U notes_app_migrator -d internship_notes_app -v ON_ERROR_STOP=1 -f migrations/002_add_user_identity.sql
 psql -h localhost -p 5432 -U notes_app_migrator -d internship_notes_app -v ON_ERROR_STOP=1 -f migrations/003_note_idempotency.sql
 psql -h localhost -p 5432 -U notes_app_migrator -d internship_notes_app -v ON_ERROR_STOP=1 -f migrations/004_minimize_idempotency_data.sql
+psql -h localhost -p 5432 -U notes_app_migrator -d internship_notes_app -v ON_ERROR_STOP=1 -f migrations/005_note_revision.sql
 ```
 
 ### 4. Grant runtime permissions
@@ -242,6 +243,7 @@ pagination metadata in `pagination`, including `page`,
 
 Invalid pagination parameters return HTTP 400.
 Creation beyond the account quota returns HTTP 409.
+PUT requests must include the revision returned by the API. A stale revision returns HTTP 409 without overwriting the current note. Reload and reconcile edits before retrying.
 
 Note creation uses a PostgreSQL transaction and an
 account-row lock to serialize concurrent creation
@@ -253,7 +255,7 @@ collection falls below the limit.
 
 The quota applies to application-mediated creation.
 Offset pagination may shift when notes are concurrently
-created, updated, or deleted.
+created or deleted. Updates no longer change traversal order (descending immutable note ID).
 
 These limits reduce per-account resource consumption
 but do not replace production request throttling,
@@ -386,6 +388,7 @@ the migration database role:
 2. `002_add_user_identity.sql`
 3. `003_note_idempotency.sql`
 4. `004_minimize_idempotency_data.sql`
+5. `005_note_revision.sql`
 
 Do not rerun previously applied migrations.
 
@@ -430,8 +433,7 @@ A replay returns the existing note's current representation.
 If that note has been deleted, the API returns HTTP 410.
 
 Operation records retain request hashes and note identifiers,
-not copies of note content. Records currently have no
-automatic expiration policy.
+not copies of note content. Records have no automatic expiration policy. New creations are blocked once an account has 10,000 creation records; existing keys remain replayable. Existing accounts above the limit retain their records.
 
 Pending creation recovery is held in frontend memory.
 Reloading the browser or ending the session loses the local
@@ -452,3 +454,7 @@ preserve those records and arrange an explicit, user-approved
 transfer into the appropriate authenticated account.
 
 Automatic legacy note migration is not implemented.
+
+### Draft recovery limitations
+
+Unsaved editor drafts and pending creation keys are held in tab memory, scoped to the account UUID. Reopen the same note (or new-note editor) after signing in again to recover a draft. Refreshing or closing the tab loses this memory. It is not a security boundary against scripts running in the same origin. An older draft retains its original revision; copy changes before discarding and reopening the latest note.

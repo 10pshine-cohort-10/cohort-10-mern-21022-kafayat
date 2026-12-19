@@ -1,6 +1,6 @@
 import pool from "../config/database";
 
-import { MAX_NOTES_PER_ACCOUNT } from "../config/notes";
+import { MAX_NOTES_PER_ACCOUNT, MAX_CREATION_RECORDS_PER_ACCOUNT } from "../config/notes";
 import { AppError } from "../utils/app-error";
 
 import type {
@@ -72,7 +72,7 @@ export async function createNote(
     if (operation.note_id !== null) {
       const existing = await client.query<Note>(
         `SELECT id, user_id, title, content,
-                created_at, updated_at
+                created_at, updated_at, revision
          FROM public.notes
          WHERE id = $1
            AND user_id = (
@@ -94,6 +94,15 @@ export async function createNote(
       await client.query("COMMIT");
 
       return previous;
+    }
+
+    const ledger = await client.query<{ count: number }>(
+      `SELECT COUNT(*)::integer AS count FROM public.note_creation_requests
+       WHERE auth_id = $1`, [authId]
+    );
+    if (!ledger.rows[0]) throw new Error("Unable to determine creation record count.");
+    if (ledger.rows[0].count > MAX_CREATION_RECORDS_PER_ACCOUNT) {
+      throw new AppError("Account creation history limit reached.", 409);
     }
 
     const countResult = await client.query<{ count: number }>(
@@ -122,7 +131,7 @@ export async function createNote(
        SELECT id, $2, $3 FROM public.users
        WHERE auth_id = $1
        RETURNING id, user_id, title, content,
-                 created_at, updated_at`,
+                 created_at, updated_at, revision`,
       [authId, input.title, input.content]
     );
 
@@ -165,14 +174,14 @@ export async function findNotesByAuthId(
 
     const result = await pool.query<Note>(
       `SELECT id, user_id, title, content,
-              created_at, updated_at
+              created_at, updated_at, revision
        FROM public.notes
        WHERE user_id = (
          SELECT id
          FROM public.users
          WHERE auth_id = $1
        )
-       ORDER BY updated_at DESC, id DESC
+       ORDER BY id DESC
        LIMIT $2 OFFSET $3`,
       [authId, limit + 1, offset]
     );
@@ -197,7 +206,7 @@ export async function findNoteById(
   try {
     const result = await pool.query<Note>(
       `SELECT id, user_id, title, content,
-              created_at, updated_at
+              created_at, updated_at, revision
        FROM public.notes
        WHERE id = $1
          AND user_id = (
@@ -224,8 +233,9 @@ export async function updateNote(
       `UPDATE public.notes
        SET title = $3,
            content = $4,
-           updated_at = CURRENT_TIMESTAMP
-       WHERE id = $1
+           updated_at = CURRENT_TIMESTAMP,
+           revision = revision + 1
+       WHERE id = $1 AND revision = $5
          AND user_id = (
            SELECT id
            FROM public.users
@@ -233,8 +243,8 @@ export async function updateNote(
            FOR SHARE
          )
        RETURNING id, user_id, title, content,
-                 created_at, updated_at`,
-      [noteId, authId, input.title, input.content]
+                 created_at, updated_at, revision`,
+      [noteId, authId, input.title, input.content, input.revision]
     );
 
     return result.rows[0] ?? null;

@@ -125,10 +125,14 @@ export async function updateNote(
       {
         title: input.title,
         content: sanitizeContent(input.content),
+        revision: input.revision,
       }
     );
 
     if (!note) {
+      if (await noteRepository.findNoteById(noteId, authId)) {
+        throw new AppError("Note revision conflict. Reload the note before saving.", 409);
+      }
       throw new AppError("Note not found.", 404);
     }
 

@@ -3,6 +3,7 @@ import type { Note } from "../types/note";
 
 interface BackendNote {
   id: number;
+  revision: number;
   user_id: number;
   title: string;
   content: string;
@@ -13,6 +14,7 @@ interface BackendNote {
 function mapNote(note: BackendNote): Note {
   return {
     id: String(note.id),
+    revision: note.revision,
     title: note.title,
     content: note.content,
     createdAt: note.created_at,
@@ -88,14 +90,15 @@ export async function updateNote(
   authId: string,
   id: string,
   title: string,
-  content: string
+  content: string,
+  revision: number
 ): Promise<Note> {
   const response = await apiRequest<BackendNote>(
     `/notes/${encodeURIComponent(id)}`,
     {
       method: "PUT",
       headers: accountHeaders(authId),
-      body: JSON.stringify({ title, content }),
+      body: JSON.stringify({ title, content, revision }),
     }
   );
 
@@ -113,4 +116,8 @@ export async function deleteNote(
       headers: accountHeaders(authId),
     }
   );
+}
+
+export async function getNote(authId: string, id: string, signal?: AbortSignal): Promise<Note> {
+  return mapNote(requireData(await apiRequest<BackendNote>(`/notes/${encodeURIComponent(id)}`, { headers: accountHeaders(authId), signal })));
 }

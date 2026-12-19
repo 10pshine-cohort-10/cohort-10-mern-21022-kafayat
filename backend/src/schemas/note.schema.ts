@@ -31,7 +31,9 @@ export const createNoteSchema = z
   })
   .strict();
 
-export const updateNoteSchema = createNoteSchema;
+export const updateNoteSchema = createNoteSchema.extend({
+  revision: z.number().int().positive().max(2147483646),
+});
 
 export const noteIdSchema = z
   .string()
