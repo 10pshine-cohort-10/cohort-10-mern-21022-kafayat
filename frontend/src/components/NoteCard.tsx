@@ -4,6 +4,7 @@ import type { Note } from "../types/note";
 
 interface NoteCardProps {
   note: Note;
+  disabled?: boolean;
   onDelete: (id: string) => void;
 }
 
@@ -33,6 +34,7 @@ function extractPlainText(content: string): string {
 function NoteCard({
   note,
   onDelete,
+  disabled = false,
 }: NoteCardProps): ReactElement {
   const plainText: string = extractPlainText(note.content);
 
@@ -51,6 +53,13 @@ function NoteCard({
           <Link
             to={`/notes/${note.id}/edit`}
             className="edit-button"
+            aria-disabled={disabled}
+            tabIndex={disabled ? -1 : undefined}
+            onClick={(event) => {
+              if (disabled) {
+                event.preventDefault();
+              }
+            }}
           >
             Edit
           </Link>
@@ -58,6 +67,7 @@ function NoteCard({
           <button
             type="button"
             className="delete-button"
+            disabled={disabled}
             onClick={() => onDelete(note.id)}
           >
             Delete
