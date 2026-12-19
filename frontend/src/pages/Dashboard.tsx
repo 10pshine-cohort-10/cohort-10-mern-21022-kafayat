@@ -4,6 +4,9 @@ import { Link, useNavigate } from "react-router-dom";
 
 import NoteCard from "../components/NoteCard";
 import { useNotes } from "../hooks/useNotes";
+import { useAuth } from "../hooks/useAuth";
+import { ApiError, getErrorMessage } from "../api/client";
+
 import type { Note } from "../types/note";
 import "../styles/dashboard.css";
 
@@ -11,47 +14,70 @@ function Dashboard(): ReactElement {
   const {
     notes,
     deleteNote,
-    storageError,
-    persistenceError,
-    canResetStorage,
-    resetStorage,
+    isLoading,
+    loadError,
+    refreshNotes,
+    isMutating,
+    hasPendingCreation,
+    retryCreation,
   } = useNotes();
+
+  const { user, logout } = useAuth();
 
   const [pendingDeleteId, setPendingDeleteId] =
     useState<string | null>(null);
 
-  const [isDeleting, setIsDeleting] =
-    useState<boolean>(false);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
+  const [logoutError, setLogoutError] = useState("");
+  const [creationError, setCreationError] = useState("");
 
-  const [isResetting, setIsResetting] =
-    useState<boolean>(false);
-
-  const [resetError, setResetError] =
-    useState<string | null>(null);
+  const actionsDisabled =
+    isMutating || isDeleting || isLoggingOut;
 
   const navigate = useNavigate();
 
   async function performDelete(id: string): Promise<void> {
+    if (actionsDisabled) {
+      return;
+    }
+
     setIsDeleting(true);
+    setDeleteError("");
 
     try {
-      const success: boolean = await deleteNote(id);
+      const success = await deleteNote(id);
 
-      setPendingDeleteId(success ? null : id);
+      if (!success) {
+        throw new Error("Unable to delete the note.");
+      }
+
+      setPendingDeleteId(null);
     } catch (error: unknown) {
-      console.error("Failed to delete note:", error);
-      setPendingDeleteId(id);
+      if (error instanceof ApiError && error.status === 404) {
+        setPendingDeleteId(null);
+        refreshNotes();
+        setDeleteError("This note no longer exists.");
+      } else {
+        setPendingDeleteId(id);
+        setDeleteError(getErrorMessage(error));
+      }
     } finally {
       setIsDeleting(false);
     }
   }
 
   function handleDelete(id: string): void {
-    if (isDeleting || isResetting || storageError) {
+    if (
+      actionsDisabled ||
+      isLoading ||
+      loadError
+    ) {
       return;
     }
 
-    const confirmed: boolean = window.confirm(
+    const confirmed = window.confirm(
       "Are you sure you want to delete this note?"
     );
 
@@ -60,45 +86,40 @@ function Dashboard(): ReactElement {
     }
   }
 
-  async function handleReset(): Promise<void> {
-    if (isResetting || isDeleting) {
+  async function handleRetryCreation(): Promise<void> {
+    if (actionsDisabled || isLoading || loadError) {
       return;
     }
 
-    const confirmed: boolean = window.confirm(
-      "Reset invalid notes storage? Corrupted stored data will be permanently discarded."
-    );
-
-    if (!confirmed) {
-      return;
-    }
-
-    setIsResetting(true);
-    setResetError(null);
+    setCreationError("");
 
     try {
-      const success: boolean = await resetStorage();
+      const success = await retryCreation();
 
-      if (success) {
-        setResetError(null);
-      } else {
-        setResetError(
-          "Unable to reset storage. Please try again."
-        );
+      if (!success) {
+        throw new Error("No pending creation was recovered.");
       }
     } catch (error: unknown) {
-      console.error("Failed to reset storage:", error);
-
-      setResetError(
-        "Unable to reset storage. Please try again."
-      );
-    } finally {
-      setIsResetting(false);
+      setCreationError(getErrorMessage(error));
     }
   }
 
-  function handleLogout(): void {
-    navigate("/login", { replace: true });
+  async function handleLogout(): Promise<void> {
+    if (actionsDisabled) {
+      return;
+    }
+
+    setIsLoggingOut(true);
+    setLogoutError("");
+
+    try {
+      await logout();
+      navigate("/login", { replace: true });
+    } catch (error: unknown) {
+      setLogoutError(getErrorMessage(error));
+    } finally {
+      setIsLoggingOut(false);
+    }
   }
 
   return (
@@ -109,20 +130,24 @@ function Dashboard(): ReactElement {
         <button
           type="button"
           className="logout-button"
-          onClick={handleLogout}
+          disabled={actionsDisabled}
+          onClick={() => void handleLogout()}
         >
-          Logout
+          {isLoggingOut ? "Logging out..." : "Logout"}
         </button>
       </header>
 
-      <section className="dashboard-container">
+      <section
+        className="dashboard-container"
+        aria-busy={isLoading || isDeleting || isLoggingOut}
+      >
         <div className="dashboard-toolbar">
           <div>
             <h2>My Notes</h2>
-            <p>Organize your thoughts and ideas.</p>
+            <p>Welcome, {user?.name}.</p>
           </div>
 
-          {!storageError && (
+          {!loadError && !isLoading && !actionsDisabled && !hasPendingCreation && (
             <Link
               to="/notes/new"
               className="new-note-button"
@@ -132,63 +157,89 @@ function Dashboard(): ReactElement {
           )}
         </div>
 
-        {storageError && (
+        {hasPendingCreation && (
           <div className="form-error" role="alert">
-            <p>{storageError}</p>
-
-            {canResetStorage && (
-              <button
-                type="button"
-                className="delete-button"
-                disabled={isResetting || isDeleting}
-                onClick={() => void handleReset()}
-              >
-                {isResetting
-                  ? "Resetting..."
-                  : "Reset Notes Storage"}
-              </button>
-            )}
-
-            {resetError && <p>{resetError}</p>}
+            <p>
+              A previous note creation is unresolved.
+              Retry the original save before creating another note.
+            </p>
+            <button
+              type="button"
+              className="new-note-button"
+              disabled={
+                actionsDisabled || isLoading || Boolean(loadError)
+              }
+              onClick={() => void handleRetryCreation()}
+            >
+              {isMutating ? "Saving..." : "Retry original save"}
+            </button>
           </div>
         )}
 
-        {(persistenceError || pendingDeleteId !== null) && (
-          <div className="form-error" role="alert">
-            <p>
-              {persistenceError ??
-                "Unable to delete the note. Please try again."}
-            </p>
+        {creationError && (
+          <p className="form-error" role="alert">
+            {creationError}
+          </p>
+        )}
 
-            {pendingDeleteId !== null && !storageError && (
+        {logoutError && (
+          <p className="form-error" role="alert">
+            {logoutError}
+          </p>
+        )}
+
+        {isLoading && (
+          <p role="status">Loading your notes...</p>
+        )}
+
+        {loadError && (
+          <div className="form-error" role="alert">
+            <p>{loadError}</p>
+
+            <button
+              type="button"
+              className="new-note-button"
+              disabled={actionsDisabled}
+              onClick={refreshNotes}
+            >
+              Retry loading
+            </button>
+          </div>
+        )}
+
+        {deleteError && (
+          <div className="form-error" role="alert">
+            <p>{deleteError}</p>
+
+            {pendingDeleteId !== null && !loadError && (
               <button
                 type="button"
                 className="delete-button"
-                disabled={isDeleting || isResetting}
+                disabled={actionsDisabled || isLoading}
                 onClick={() =>
                   void performDelete(pendingDeleteId)
                 }
               >
-                {isDeleting
-                  ? "Deleting..."
-                  : "Retry deletion"}
+                {isDeleting ? "Deleting..." : "Retry deletion"}
               </button>
             )}
           </div>
         )}
 
-        {!storageError && (
+        {!isLoading && !loadError && (
           notes.length === 0 ? (
             <div className="empty-state">
               <h2>No notes yet</h2>
               <p>Create your first note to get started.</p>
 
-              <Link
-                to="/notes/new"
-                className="new-note-button"
-              >
-                Create Note
-              </Link>
+              {!actionsDisabled && !hasPendingCreation && (
+                <Link
+                  to="/notes/new"
+                  className="new-note-button"
+                >
+                  Create Note
+                </Link>
+              )}
             </div>
           ) : (
             <div className="notes-grid">
@@ -197,6 +248,7 @@ function Dashboard(): ReactElement {
                   key={note.id}
                   note={note}
                   onDelete={handleDelete}
+                  disabled={actionsDisabled}
                 />
               ))}
             </div>
