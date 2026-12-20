@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import type { ReactElement, FormEvent } from "react";
+import type { ReactElement, SubmitEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 
 import RichTextEditor from "../components/RichTextEditor";
@@ -26,7 +26,7 @@ interface EditorFormProps {
 
 function EditorForm({
   existingNote,
-}: EditorFormProps): ReactElement {
+}: Readonly<EditorFormProps>): ReactElement {
   const navigate = useNavigate();
   const { user } = useAuth();
   const draftKey = `${user?.auth_id}:${existingNote?.id ?? "new"}`;
@@ -55,6 +55,9 @@ function EditorForm({
   const isEditing = Boolean(existingNote);
   const isBusy = isSaving || isMutating;
   const creationPending = !isEditing && hasPendingCreation;
+  let saveLabel = isEditing ? "Save Changes" : "Save Note";
+  if (saveError) saveLabel = "Retry Save";
+  if (isSaving) saveLabel = "Saving...";
 
   async function handleRetryCreation(): Promise<void> {
     if (isBusy) {
@@ -72,7 +75,7 @@ function EditorForm({
       }
 
       drafts.delete(draftKey);
-      navigate("/dashboard");
+      void navigate("/dashboard");
     } catch (error: unknown) {
       setSaveError(getErrorMessage(error));
     } finally {
@@ -81,7 +84,7 @@ function EditorForm({
   }
 
   async function handleSubmit(
-    event: FormEvent<HTMLFormElement>
+    event: SubmitEvent<HTMLFormElement>
   ): Promise<void> {
     event.preventDefault();
 
@@ -143,7 +146,7 @@ function EditorForm({
       }
 
       drafts.delete(draftKey);
-      navigate("/dashboard");
+      void navigate("/dashboard");
     } catch (error: unknown) {
       setSaveError(getErrorMessage(error));
     } finally {
@@ -168,14 +171,14 @@ function EditorForm({
 
       <section className="editor-card">
         <h1>{isEditing ? "Edit Note" : "Create Note"}</h1>
-        {initial && <p role="status">Recovered unsaved draft.</p>}
+        {initial && <output>Recovered unsaved draft.</output>}
         {existingNote && revision !== existingNote.revision && (
           <p role="alert">This draft is based on an older revision. Copy your changes before discarding the draft to load the latest version.</p>
         )}
         {existingNote && <button type="button" disabled={isBusy} onClick={() => {
           if (window.confirm("Discard unsaved changes and return to dashboard?")) {
             drafts.delete(draftKey);
-            navigate("/dashboard");
+            void navigate("/dashboard");
           }
         }}>Discard draft and return</button>}
 
@@ -285,13 +288,7 @@ function EditorForm({
               className="save-button"
               disabled={isBusy || creationPending}
             >
-              {isSaving
-                ? "Saving..."
-                : saveError
-                  ? "Retry Save"
-                  : isEditing
-                    ? "Save Changes"
-                    : "Save Note"}
+              {saveLabel}
             </button>
           </div>
         </form>
@@ -322,7 +319,7 @@ function NoteEditor(): ReactElement {
     });
     return () => controller.abort();
   }, [id, authId, sessionId, expireSession, attempt]);
-  if (isLoading || (id && result?.id !== id)) return <main className="editor-container"><p role="status">Loading note...</p></main>;
+  if (isLoading || (id && result?.id !== id)) return <main className="editor-container"><output>Loading note...</output></main>;
   const error = loadError || (id ? result?.error : undefined);
   if (error) return <main className="editor-container"><p role="alert">{error}</p><button type="button" onClick={() => { setResult(null); setAttempt(n => n + 1); refreshNotes(); }}>Retry loading</button><Link to="/dashboard">Back to Dashboard</Link></main>;
   return <EditorForm key={id ?? "new-note"} existingNote={id ? result?.note : undefined} />;

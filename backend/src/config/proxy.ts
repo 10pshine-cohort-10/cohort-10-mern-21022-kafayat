@@ -10,7 +10,7 @@ if (!/^(0|[1-9]\d*)$/.test(rawProxyHops)) {
 const proxyHops: number = Number(rawProxyHops);
 
 if (!Number.isSafeInteger(proxyHops)) {
-  throw new Error("Invalid TRUST_PROXY_HOPS value.");
+  throw new TypeError("Invalid TRUST_PROXY_HOPS value.");
 }
 
 export const TRUST_PROXY_HOPS: number = proxyHops;

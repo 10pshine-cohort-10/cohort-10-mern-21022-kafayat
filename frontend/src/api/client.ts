@@ -1,7 +1,10 @@
-const API_URL: string = (
+const configuredUrl: string = (
   import.meta.env.VITE_API_URL ??
   "http://localhost:5000/api"
-).replace(/\/+$/, "");
+);
+let end = configuredUrl.length;
+while (end > 0 && configuredUrl[end - 1] === "/") end--;
+const API_URL = configuredUrl.slice(0, end);
 
 export class ApiError extends Error {
   public readonly status: number;

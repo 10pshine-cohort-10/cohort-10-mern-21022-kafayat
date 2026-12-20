@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useMemo } from "react";
 import type { ReactElement, ReactNode } from "react";
 
 import { AuthContext } from "./AuthContext";
@@ -27,9 +27,13 @@ function createSession(user: User): Session {
   };
 }
 
+async function signup(input: SignupInput): Promise<void> {
+  await authApi.signup(input);
+}
+
 function AuthProvider({
   children,
-}: AuthProviderProps): ReactElement {
+}: Readonly<AuthProviderProps>): ReactElement {
   const [session, setSession] = useState<Session | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -72,11 +76,11 @@ function AuthProvider({
     return () => controller.abort();
   }, [attempt]);
 
-  function retrySession(): void {
+  const retrySession = useCallback((): void => {
     setIsLoading(true);
     setError(null);
     setAttempt((previous) => previous + 1);
-  }
+  }, []);
 
   const expireSession = useCallback(
     (authId: string, sessionId: string): void => {
@@ -90,18 +94,14 @@ function AuthProvider({
     []
   );
 
-  async function login(input: LoginInput): Promise<void> {
+  const login = useCallback(async (input: LoginInput): Promise<void> => {
     const currentUser = await authApi.login(input);
 
     setSession(createSession(currentUser));
     setError(null);
-  }
+  }, []);
 
-  async function signup(input: SignupInput): Promise<void> {
-    await authApi.signup(input);
-  }
-
-  async function logout(): Promise<void> {
+  const logout = useCallback(async (): Promise<void> => {
     if (!session) {
       return;
     }
@@ -123,11 +123,9 @@ function AuthProvider({
 
       throw error;
     }
-  }
+  }, [session, expireSession]);
 
-  return (
-    <AuthContext.Provider
-      value={{
+  const value = useMemo(() => ({
         user: session?.user ?? null,
         sessionId: session?.id ?? null,
         isLoading,
@@ -137,8 +135,10 @@ function AuthProvider({
         logout,
         retrySession,
         expireSession,
-      }}
-    >
+  }), [session, isLoading, error, login, logout, retrySession, expireSession]);
+
+  return (
+    <AuthContext.Provider value={value}>
       {children}
     </AuthContext.Provider>
   );

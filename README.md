@@ -1,4 +1,4 @@
-# Notes App
+﻿# Notes App
 
 A full-stack notes management application designed to allow authenticated users to create, edit, and delete personal notes.
 
@@ -153,6 +153,10 @@ Grant the runtime role the required application permissions:
 ```sql
 GRANT SELECT, INSERT, UPDATE, DELETE
 ON TABLE public.users, public.notes
+TO notes_app_user;
+
+GRANT SELECT, INSERT, UPDATE
+ON TABLE public.note_creation_requests
 TO notes_app_user;
 ```
 
@@ -334,7 +338,7 @@ npm run build
 ## Git Workflow
 
 - `main`: Stable application.
-- `develop`: Planned integration branch.
+- Dependent feature branches target main in the mentor-reviewed merge order.
 - `feature/*`: Individual feature development branches.
 
 Feature branches require CodeRabbit and mentor reviews before merging into the designated target branch.
@@ -369,12 +373,12 @@ Dependent feature branches may be developed before preceding pull requests are m
 - UUID-based account and session protection.
 - Idempotent note creation and in-session save recovery.
 - Per-account note quota and paginated retrieval.
+- Automated backend and frontend testing.
+- SonarQube static analysis and coverage integration.
 
 ### Planned
 
 
-- Automated backend and frontend testing.
-- SonarQube integration.
 - Additional production security hardening.
 
 ## Integration and Security Notes
@@ -458,3 +462,74 @@ Automatic legacy note migration is not implemented.
 ### Draft recovery limitations
 
 Unsaved editor drafts and pending creation keys are held in tab memory, scoped to the account UUID. Reopen the same note (or new-note editor) after signing in again to recover a draft. Refreshing or closing the tab loses this memory. It is not a security boundary against scripts running in the same origin. An older draft retains its original revision; copy changes before discarding and reopening the latest note.
+
+
+## Automated Testing
+
+Backend: Mocha, Chai, Sinon and Supertest.
+Frontend: Jest and React Testing Library.
+
+Configure the dedicated test database before running tests.
+
+Commands from the repository root:
+
+    npm --prefix backend run test:coverage
+    npm --prefix frontend run test:coverage
+
+See [Backend testing](backend/test/README.md) and
+[Frontend testing](frontend/test/README.md).
+
+## SonarQube Integration
+
+Prerequisites:
+
+- SonarQube Community Build running on localhost:9000.
+- Java 21 and Node.js 24.
+- Configured backend test database.
+- SonarQube project key: internship-notes-app.
+- Valid Project Analysis Token.
+
+Set SONAR_TOKEN in the current PowerShell environment.
+Never commit or share the token.
+
+Run from the repository root:
+
+    powershell -NoProfile -ExecutionPolicy Bypass -File scripts/sonar-analysis.ps1
+
+The script generates coverage, normalizes LCOV paths
+and submits the analysis.
+
+Remove the token afterward:
+
+    Remove-Item Env:SONAR_TOKEN -ErrorAction SilentlyContinue
+
+Review the Quality Gate at:
+
+http://localhost:9000/dashboard?id=internship-notes-app
+
+### Verified Quality Baseline
+
+Recorded on December 20, 2026.
+
+| Metric | Result |
+| --- | --- |
+| Backend tests | 38 passed |
+| Frontend tests | 31 passed |
+| Overall coverage | 87.8% |
+| Security issues | 0 |
+| Reliability issues | 0 |
+| Maintainability issues | 0 |
+| Duplication | 0.0% |
+| Quality Gate | Passed |
+
+All 43 initially reported issues were resolved.
+
+### Limitations
+
+- Analysis covers application source and test directories.
+- Community Build provides limited security analysis.
+- Dependency analysis was skipped.
+- The embedded database is for evaluation only.
+- Automated CI analysis is not implemented.
+- Zero reported issues does not guarantee secure software.
+

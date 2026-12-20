@@ -3,9 +3,9 @@ import { z } from "zod";
 const emailSchema = z
   .string()
   .trim()
-  .email("Invalid email address.")
   .max(255)
-  .toLowerCase();
+  .pipe(z.email("Invalid email address."))
+  .transform((email) => email.toLowerCase());
 
 const passwordSchema = z
   .string()
@@ -34,7 +34,7 @@ export const signupSchema = z
     password: passwordSchema
       .regex(/[A-Z]/, "Include an uppercase letter.")
       .regex(/[a-z]/, "Include a lowercase letter.")
-      .regex(/[0-9]/, "Include a number.")
+      .regex(/\d/, "Include a number.")
       .regex(/[^A-Za-z0-9]/, "Include a special character."),
   })
   .strict();

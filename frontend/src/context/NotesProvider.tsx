@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import type { ReactElement, ReactNode } from "react";
 
 import { NotesContext } from "./NotesContext";
@@ -16,7 +16,7 @@ interface NotesProviderProps {
 
 function NotesProvider({
   children,
-}: NotesProviderProps): ReactElement {
+}: Readonly<NotesProviderProps>): ReactElement {
   const { user, sessionId, expireSession } = useAuth();
   const authId = user?.auth_id ?? "";
 
@@ -87,7 +87,7 @@ function NotesProvider({
     return () => controller.abort();
   }, [attempt, authId, sessionId, expireSession]);
 
-  function refreshNotes(): void {
+  const refreshNotes = useCallback((): void => {
     if (busy.current || loading.current) {
       return;
     }
@@ -96,11 +96,11 @@ function NotesProvider({
     setIsLoading(true);
     setLoadError(null);
     setAttempt((previous) => previous + 1);
-  }
+  }, []);
 
-  async function mutate(
+  const mutate = useCallback(async (
     operation: () => Promise<void>
-  ): Promise<boolean> {
+  ): Promise<boolean> => {
     if (
       !active.current ||
       busy.current ||
@@ -142,12 +142,12 @@ function NotesProvider({
         setIsMutating(false);
       }
     }
-  }
+  }, [authId, sessionId, expireSession]);
 
-  async function addNote(
+  const addNote = useCallback(async (
     title: string,
     content: string
-  ): Promise<boolean> {
+  ): Promise<boolean> => {
     return mutate(async () => {
       const previous = creationAttempt.current;
 
@@ -215,9 +215,9 @@ function NotesProvider({
         throw error;
       }
     });
-  }
+  }, [mutate, authId]);
 
-  async function retryCreation(): Promise<boolean> {
+  const retryCreation = useCallback(async (): Promise<boolean> => {
     const pending = creationAttempt.current;
 
     if (!pending) {
@@ -225,14 +225,14 @@ function NotesProvider({
     }
 
     return addNote(pending.title, pending.content);
-  }
+  }, [addNote]);
 
-  async function updateNote(
+  const updateNote = useCallback(async (
     id: string,
     title: string,
     content: string,
     revision: number
-  ): Promise<boolean> {
+  ): Promise<boolean> => {
     return mutate(async () => {
       const note = await notesApi.updateNote(
         authId,
@@ -249,11 +249,11 @@ function NotesProvider({
         ]);
       }
     });
-  }
+  }, [mutate, authId]);
 
-  async function deleteNote(
+  const deleteNote = useCallback(async (
     id: string
-  ): Promise<boolean> {
+  ): Promise<boolean> => {
     return mutate(async () => {
       await notesApi.deleteNote(authId, id);
 
@@ -263,11 +263,9 @@ function NotesProvider({
         );
       }
     });
-  }
+  }, [mutate, authId]);
 
-  return (
-    <NotesContext.Provider
-      value={{
+  const value = useMemo(() => ({
         notes,
         isLoading,
         loadError,
@@ -278,8 +276,10 @@ function NotesProvider({
         addNote,
         updateNote,
         deleteNote,
-      }}
-    >
+  }), [notes, isLoading, loadError, isMutating, hasPendingCreation, retryCreation, refreshNotes, addNote, updateNote, deleteNote]);
+
+  return (
+    <NotesContext.Provider value={value}>
       {children}
     </NotesContext.Provider>
   );

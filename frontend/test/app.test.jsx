@@ -1,3 +1,4 @@
+
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import App from '../src/App';
 // Replace only the editor widget; exercise real routing, providers and API wrappers.
@@ -56,12 +57,16 @@ test('preserves original revision after conflict and remount',async()=>{
   let revision=1; const sent=[]; const handler=(url,options)=>{if(options.method==='PUT'){sent.push(JSON.parse(options.body).revision);return fail('Revision conflict',409);} return ok({...note,revision});};
   const view=signedIn('/notes/1/edit',handler,[note]); await screen.findByText('Edit Note'); change('Title','Unsaved'); click('Save Changes'); await screen.findByText('Revision conflict'); view.unmount(); revision=2;
   signedIn('/notes/1/edit',handler,[note]); await screen.findByText('Recovered unsaved draft.'); expect(screen.getByLabelText('Title')).toHaveValue('Unsaved'); expect(screen.getByText(/older revision/)).toBeInTheDocument(); click('Save Changes'); await screen.findByText('Revision conflict'); expect(sent).toEqual([1,1]);
-  jest.spyOn(window,'confirm').mockReturnValue(true); click('Discard draft and return'); await screen.findByText('Existing');
+  jest.spyOn(window,'confirm').mockReturnValue(true); click('Discard draft and return'); expect(await screen.findByText('Existing')).toBeInTheDocument();
 });
 test('expires session on account mismatch',async()=>{
   start('/dashboard',url=>url==='/auth/me'?ok(user):fail('The active account has changed.',409)); expect(await screen.findByText('Welcome back')).toBeInTheDocument();
 });
 test('retries notes load',async()=>{
-  let attempts=0; start('/dashboard',url=>url==='/auth/me'?ok(user):++attempts===1?fail('Unavailable',503):page([])); await screen.findByText('Unavailable'); click('Retry loading'); await screen.findByText('No notes yet');
+  let attempts=0;
+  start('/dashboard',url=>url==='/auth/me'?ok(user):++attempts===1?fail('Unavailable',503):page([]));
+  expect(await screen.findByText('Unavailable')).toBeInTheDocument();
+  click('Retry loading');
+  expect(await screen.findByText('No notes yet')).toBeInTheDocument();
 });
 test('renders unknown route',async()=>{ start('/missing',()=>fail('Unauthorized',401)); expect(await screen.findByText('404 - Page Not Found')).toBeInTheDocument(); });

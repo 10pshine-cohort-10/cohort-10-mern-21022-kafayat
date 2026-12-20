@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { ReactElement, FormEvent } from "react";
+import type { ReactElement, SubmitEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
 import { useAuth } from "../hooks/useAuth";
@@ -16,7 +16,7 @@ function Login(): ReactElement {
   const navigate = useNavigate();
 
   async function handleSubmit(
-    event: FormEvent<HTMLFormElement>
+    event: SubmitEvent<HTMLFormElement>
   ): Promise<void> {
     event.preventDefault();
 
@@ -31,9 +31,14 @@ function Login(): ReactElement {
       return;
     }
 
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    const address = email.trim();
+    const at = address.indexOf("@");
+    const domain = address.slice(at + 1);
+    const dot = domain.lastIndexOf(".");
+    const validEmail = at > 0 && at === address.lastIndexOf("@") &&
+      !/\s/.test(address) && dot > 0 && dot < domain.length - 1;
 
-    if (!emailRegex.test(email.trim())) {
+    if (!validEmail) {
       setError("Please enter a valid email address.");
       return;
     }
@@ -46,7 +51,7 @@ function Login(): ReactElement {
         password,
       });
 
-      navigate("/dashboard", { replace: true });
+      void navigate("/dashboard", { replace: true });
     } catch (error: unknown) {
       setError(getErrorMessage(error));
     } finally {

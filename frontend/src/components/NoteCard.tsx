@@ -35,7 +35,7 @@ function NoteCard({
   note,
   onDelete,
   disabled = false,
-}: NoteCardProps): ReactElement {
+}: Readonly<NoteCardProps>): ReactElement {
   const plainText: string = extractPlainText(note.content);
 
   return (

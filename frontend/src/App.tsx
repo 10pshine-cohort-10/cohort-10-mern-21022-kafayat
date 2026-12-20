@@ -34,7 +34,7 @@ function AppRoutes(): ReactElement {
   } = useAuth();
 
   if (isLoading) {
-    return <main role="status">Checking session...</main>;
+    return <main><output>Checking session...</output></main>;
   }
 
   if (error) {

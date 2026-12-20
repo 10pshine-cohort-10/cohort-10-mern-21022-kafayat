@@ -44,7 +44,7 @@ export async function getNotes(
     const pagination = response.pagination;
 
     if (!Array.isArray(items) || items.length > limit ||
-        !pagination || pagination.page !== page ||
+        pagination?.page !== page ||
         pagination.limit !== limit ||
         typeof pagination.hasMore !== "boolean" ||
         (pagination.hasMore && items.length !== limit)) {

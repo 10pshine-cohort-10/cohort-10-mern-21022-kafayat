@@ -114,7 +114,7 @@ function Dashboard(): ReactElement {
 
     try {
       await logout();
-      navigate("/login", { replace: true });
+      void navigate("/login", { replace: true });
     } catch (error: unknown) {
       setLogoutError(getErrorMessage(error));
     } finally {
@@ -189,7 +189,7 @@ function Dashboard(): ReactElement {
         )}
 
         {isLoading && (
-          <p role="status">Loading your notes...</p>
+          <output>Loading your notes...</output>
         )}
 
         {loadError && (
