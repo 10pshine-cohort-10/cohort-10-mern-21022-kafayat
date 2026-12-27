@@ -46,23 +46,23 @@ export function errorHandler(
   }
 
   if (
-    error instanceof SyntaxError &&
-    "status" in error &&
-    error.status === 400
-  ) {
-    res.status(400).json({
-      success: false,
-      message: "Invalid JSON request body.",
-    });
-
-    return;
-  }
-
-  if (
     typeof error === "object" &&
     error !== null &&
     "status" in error
   ) {
+    if (
+      error.status === 400 &&
+      "expose" in error &&
+      error.expose === true
+    ) {
+      res.status(400).json({
+        success: false,
+        message: "Invalid request body.",
+      });
+
+      return;
+    }
+
     if (error.status === 413) {
       res.status(413).json({
         success: false,

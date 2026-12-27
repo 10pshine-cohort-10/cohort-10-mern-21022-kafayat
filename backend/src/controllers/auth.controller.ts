@@ -108,6 +108,8 @@ export async function getMe(
       req.user.auth_id
     );
 
+    res.setHeader("Cache-Control", "no-store");
+
     res.status(200).json({
       success: true,
       data: user,
