@@ -1,7 +1,12 @@
-
 import pool from "../config/database";
 
-import { MAX_NOTES_PER_ACCOUNT } from "../config/notes";
+import type { PoolClient } from "pg";
+
+import {
+  MAX_NOTES_PER_ACCOUNT,
+  MAX_CONCURRENT_NOTE_CREATIONS,
+} from "../config/notes";
+
 import { AppError } from "../utils/app-error";
 
 import type {
@@ -12,14 +17,29 @@ import type {
   NotesPage,
 } from "../types/note";
 
+const activeCreations = new Map<string, number>();
+
 export async function createNote(
   authId: string,
   input: CreateNoteInput
 ): Promise<Note | null> {
-  const client = await pool.connect();
+  const activeCount = activeCreations.get(authId) ?? 0;
+
+  if (activeCount >= MAX_CONCURRENT_NOTE_CREATIONS) {
+    throw new AppError(
+      "Too many concurrent note creation requests. Please try again.",
+      429
+    );
+  }
+
+  activeCreations.set(authId, activeCount + 1);
+
+  let client: PoolClient | undefined;
   let discardClient = false;
 
   try {
+    client = await pool.connect();
+
     await client.query(
       "BEGIN ISOLATION LEVEL READ COMMITTED"
     );
@@ -77,15 +97,28 @@ export async function createNote(
 
     return note;
   } catch (error: unknown) {
-    try {
-      await client.query("ROLLBACK");
-    } catch {
-      discardClient = true;
+    if (client) {
+      try {
+        await client.query("ROLLBACK");
+      } catch {
+        discardClient = true;
+      }
     }
 
     throw error;
   } finally {
-    client.release(discardClient);
+    try {
+      client?.release(discardClient);
+    } finally {
+      const remaining =
+        (activeCreations.get(authId) ?? 1) - 1;
+
+      if (remaining <= 0) {
+        activeCreations.delete(authId);
+      } else {
+        activeCreations.set(authId, remaining);
+      }
+    }
   }
 }
 
