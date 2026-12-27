@@ -13,11 +13,11 @@ export class ApiError extends Error {
   }
 }
 
-interface ApiResponse<T> {
+export interface ApiResponse<T> {
   success: boolean;
   message?: string;
   data?: T;
-  pagination?: { page: number; limit: number; hasMore: boolean };
+  pagination?: { nextCursor: number | null; limit: number; hasMore: boolean };
   errors?: { field: string; message: string }[];
 }
 

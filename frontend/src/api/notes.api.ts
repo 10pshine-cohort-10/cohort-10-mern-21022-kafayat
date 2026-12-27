@@ -1,3 +1,4 @@
+import type { ApiResponse } from "./client";
 import { ApiError, apiRequest, requireData } from "./client";
 import type { Note } from "../types/note";
 
@@ -32,35 +33,38 @@ export async function getNotes(
   authId: string,
   signal?: AbortSignal
 ): Promise<Note[]> {
-  const notes = new Map<string, Note>();
+  const notes: Note[] = [];
   const limit = 50;
+  let before: number | null = null;
 
-  for (let page = 1; page <= 1000; page++) {
-    const response = await apiRequest<BackendNote[]>(
-      `/notes?page=${page}&limit=${limit}`,
+  for (let page = 0; page < 1000; page++) {
+    const response: ApiResponse<BackendNote[]> = await apiRequest<BackendNote[]>(
+      `/notes?limit=${limit}${before === null ? "" : `&before=${before}`}`,
       { headers: accountHeaders(authId), signal }
     );
     const items = requireData(response);
-    const pagination = response.pagination;
-
+    const pagination: ApiResponse<BackendNote[]>["pagination"] = response.pagination;
     if (!Array.isArray(items) || items.length > limit ||
-        !pagination || pagination.page !== page ||
-        pagination.limit !== limit ||
+        !pagination || pagination.limit !== limit ||
         typeof pagination.hasMore !== "boolean" ||
         (pagination.hasMore && items.length !== limit)) {
       throw new ApiError("Invalid notes pagination response.", 502);
     }
-
+    let previous: number = before ?? 2147483648;
     for (const item of items) {
-      const note = mapNote(item);
-      notes.set(note.id, note);
+      if (!item || !Number.isInteger(item.id) || item.id <= 0 || item.id >= previous) {
+        throw new ApiError("Invalid notes pagination order.", 502);
+      }
+      previous = item.id;
+      notes.push(mapNote(item));
     }
-
     if (!pagination.hasMore) {
-      return Array.from(notes.values());
+      if (pagination.nextCursor !== null) throw new ApiError("Invalid notes cursor.", 502);
+      return notes;
     }
+    if (pagination.nextCursor !== previous) throw new ApiError("Invalid notes cursor.", 502);
+    before = previous;
   }
-
   throw new ApiError("Notes collection exceeds the supported page range.", 502);
 }
 
@@ -107,13 +111,15 @@ export async function updateNote(
 
 export async function deleteNote(
   authId: string,
-  id: string
+  id: string,
+  revision: number
 ): Promise<void> {
   await apiRequest(
     `/notes/${encodeURIComponent(id)}`,
     {
       method: "DELETE",
       headers: accountHeaders(authId),
+      body: JSON.stringify({ revision }),
     }
   );
 }

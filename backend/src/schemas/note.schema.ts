@@ -3,7 +3,6 @@ import { z } from "zod";
 import {
   DEFAULT_NOTES_PAGE_SIZE,
   MAX_NOTES_PAGE_SIZE,
-  MAX_NOTES_PAGE,
 } from "../config/notes";
 
 const noteTitleSchema = z
@@ -43,17 +42,13 @@ export const noteIdSchema = z
     z.number().int().positive().max(2147483647)
   );
 
+export const deleteNoteSchema = z.object({
+  revision: z.number().int().positive().max(2147483647),
+}).strict();
+
 export const notesPaginationSchema = z
   .object({
-    page: z
-      .string()
-      .regex(/^[1-9]\d*$/)
-      .transform(Number)
-      .pipe(
-        z.number().int().min(1).max(MAX_NOTES_PAGE)
-      )
-      .optional()
-      .transform((value) => value ?? 1),
+    before: noteIdSchema.optional(),
 
     limit: z
       .string()

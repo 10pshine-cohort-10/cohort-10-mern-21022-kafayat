@@ -154,6 +154,10 @@ Grant the runtime role the required application permissions:
 GRANT SELECT, INSERT, UPDATE, DELETE
 ON TABLE public.users, public.notes
 TO notes_app_user;
+
+GRANT SELECT, INSERT, UPDATE
+ON TABLE public.note_creation_requests
+TO notes_app_user;
 ```
 
 Exit PostgreSQL using `\q`.
@@ -230,20 +234,21 @@ All Notes endpoints require authentication.
 - Maximum 100,000 input characters per note body.
 - Default page size: 20 notes.
 - Maximum page size: 50 notes.
-- Valid page numbers: 1 through 1000.
+- Optional `before` cursor: a positive note ID.
 - NUL characters are rejected in titles and content.
 
 Example:
 
-`GET /api/notes?page=1&limit=20`
+`GET /api/notes?limit=20`
 
 The response contains a notes array in `data` and
-pagination metadata in `pagination`, including `page`,
-`limit`, and `hasMore`.
+pagination metadata in `pagination`, including `nextCursor`,
+`limit`, and `hasMore`. Pass `nextCursor` as `before` for the next request.
+The final page returns a null cursor.
 
 Invalid pagination parameters return HTTP 400.
 Creation beyond the account quota returns HTTP 409.
-PUT requests must include the revision returned by the API. A stale revision returns HTTP 409 without overwriting the current note. Reload and reconcile edits before retrying.
+PUT requests must include the revision returned by the API. A stale revision returns HTTP 409 without overwriting the current note. Reload and reconcile edits before retrying. DELETE requests must include a JSON body containing the confirmed revision. A stale revision returns HTTP 409; review the latest note and confirm deletion again.
 
 Note creation uses a PostgreSQL transaction and an
 account-row lock to serialize concurrent creation
@@ -252,7 +257,7 @@ requests for the same account.
 Each backend process permits at most two simultaneous note
 creation operations per authenticated account. Additional
 concurrent creation requests return HTTP 429 before acquiring
-a note-creation database connection. Clients may retry later.
+a note-creation database connection. Clients may retry later using the original idempotency key.
 
 This in-memory concurrency limit is process-local. Multi-instance
 deployments require shared admission controls or trusted ingress
@@ -265,14 +270,13 @@ but cannot create additional notes until their
 collection falls below the limit.
 
 The quota applies to application-mediated creation.
-Offset pagination may shift when notes are concurrently
-created or deleted. Updates no longer change traversal order (descending immutable note ID).
+Cursor pagination uses descending immutable note IDs. Deleting earlier records does not shift subsequent pages. This is not a snapshot: newly created notes above the cursor require a refresh.
 
 These limits reduce per-account resource consumption
 but do not replace production request throttling,
 monitoring, or infrastructure capacity controls.
 
-The frontend retrieves successive pages and deduplicates note IDs.
+The frontend retrieves successive cursor pages and validates strictly descending IDs.
 Idempotent replays are resolved before checking the creation quota.
 
 ## Security and Deployment Considerations
@@ -448,8 +452,8 @@ Operation records retain request hashes and note identifiers,
 not copies of note content. Records have no automatic expiration policy. New creations are blocked once an account has 10,000 creation records; existing keys remain replayable. Existing accounts above the limit retain their records.
 
 Pending creation recovery is held in frontend memory.
-Reloading the browser or ending the session loses the local
-operation key. Users should check their dashboard before
+Refreshing or closing the tab loses the local operation key.
+Logging out and signing back into the same account in the same tab preserves pending recovery. Users should check their dashboard before
 recreating a note after an uncertain save.
 
 ### Legacy browser notes
@@ -465,8 +469,10 @@ Before upgrading a deployment with existing browser notes,
 preserve those records and arrange an explicit, user-approved
 transfer into the appropriate authenticated account.
 
-Automatic legacy note migration is not implemented.
+The dashboard offers an explicit legacy backup export. It downloads the original stored JSON without rendering, importing or deleting it. Only authorized users should export these records; the backup may contain private notes. Users can manually transfer their own notes through the editor, subject to normal validation and quotas. Automatic migration and bulk import are not implemented.
 
 ### Draft recovery limitations
 
 Unsaved editor drafts and pending creation keys are held in tab memory, scoped to the account UUID. Reopen the same note (or new-note editor) after signing in again to recover a draft. Refreshing or closing the tab loses this memory. It is not a security boundary against scripts running in the same origin. An older draft retains its original revision; copy changes before discarding and reopening the latest note.
+
+Successful creation recovery from either the dashboard or editor clears the matching saved draft. Delayed responses from an unmounted provider leave recovery available for the active session to retry using the original key.

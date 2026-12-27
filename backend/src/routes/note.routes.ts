@@ -15,6 +15,7 @@ import {
 import {
   createNoteSchema,
   updateNoteSchema,
+  deleteNoteSchema,
 } from "../schemas/note.schema";
 
 const router: Router = Router();
@@ -38,6 +39,6 @@ router.put(
   noteController.updateNote
 );
 
-router.delete("/:id", noteController.deleteNote);
+router.delete("/:id", validateBody(deleteNoteSchema), noteController.deleteNote);
 
 export default router;

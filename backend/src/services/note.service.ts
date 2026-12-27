@@ -144,15 +144,20 @@ export async function updateNote(
 
 export async function deleteNote(
   noteId: number,
-  authId: string
+  authId: string,
+  revision: number
 ): Promise<void> {
   try {
     const deleted = await noteRepository.deleteNote(
       noteId,
-      authId
+      authId,
+      revision
     );
 
     if (!deleted) {
+      if (await noteRepository.findNoteById(noteId, authId)) {
+        throw new AppError("Note revision conflict. Reload the note before deleting.", 409);
+      }
       throw new AppError("Note not found.", 404);
     }
   } catch (error: unknown) {

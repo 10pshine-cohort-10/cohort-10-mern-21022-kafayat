@@ -7,7 +7,9 @@ import * as notesApi from "../api/notes.api";
 import { ApiError, getErrorMessage } from "../api/client";
 import type { Note } from "../types/note";
 
-type Pending = { title: string; content: string; key: string };
+import { drafts, type Draft } from "../utils/noteDrafts";
+
+type Pending = { title: string; content: string; key: string; draft?: Draft };
 const pendingByAccount = new Map<string, Pending>();
 
 interface NotesProviderProps {
@@ -31,12 +33,6 @@ function NotesProvider({
   const active = useRef(false);
   const busy = useRef(false);
   const loading = useRef(true);
-
-  const creationAttempt = useRef<{
-    title: string;
-    content: string;
-    key: string;
-  } | null>(pendingByAccount.get(authId) ?? null);
 
   useEffect(() => {
     active.current = true;
@@ -144,12 +140,20 @@ function NotesProvider({
     }
   }
 
+  function clearCreation(key: string): void {
+    if (!active.current || pendingByAccount.get(authId)?.key !== key) {
+      return;
+    }
+    pendingByAccount.delete(authId);
+    setHasPendingCreation(false);
+  }
+
   async function addNote(
     title: string,
     content: string
   ): Promise<boolean> {
     return mutate(async () => {
-      const previous = creationAttempt.current;
+      const previous = pendingByAccount.get(authId);
 
       if (
         previous &&
@@ -167,9 +171,9 @@ function NotesProvider({
         title,
         content,
         key: crypto.randomUUID(),
+        draft: drafts.get(`${authId}:new`),
       };
 
-      creationAttempt.current = pending;
       pendingByAccount.set(authId, pending);
       setHasPendingCreation(true);
 
@@ -181,10 +185,12 @@ function NotesProvider({
           pending.key
         );
 
-        creationAttempt.current = null;
-        pendingByAccount.delete(authId);
-        if (active.current) {
-          setHasPendingCreation(false);
+        if (active.current && pendingByAccount.get(authId)?.key === pending.key) {
+          const draftKey = `${authId}:new`;
+          if (drafts.get(draftKey) === pending.draft) {
+            drafts.delete(draftKey);
+          }
+          clearCreation(pending.key);
         }
 
         if (active.current) {
@@ -204,12 +210,7 @@ function NotesProvider({
               ["Maximum of 100 notes per account reached.", "Account creation history limit reached."].includes(error.message))
           )
         ) {
-          creationAttempt.current = null;
-        pendingByAccount.delete(authId);
-
-          if (active.current) {
-            setHasPendingCreation(false);
-          }
+          clearCreation(pending.key);
         }
 
         throw error;
@@ -218,7 +219,7 @@ function NotesProvider({
   }
 
   async function retryCreation(): Promise<boolean> {
-    const pending = creationAttempt.current;
+    const pending = pendingByAccount.get(authId);
 
     if (!pending) {
       return false;
@@ -227,7 +228,7 @@ function NotesProvider({
     return addNote(pending.title, pending.content);
   }
 
-  async function updateNote(
+  function updateNote(
     id: string,
     title: string,
     content: string,
@@ -251,11 +252,12 @@ function NotesProvider({
     });
   }
 
-  async function deleteNote(
-    id: string
+  function deleteNote(
+    id: string,
+    revision: number
   ): Promise<boolean> {
     return mutate(async () => {
-      await notesApi.deleteNote(authId, id);
+      await notesApi.deleteNote(authId, id, revision);
 
       if (active.current) {
         setNotes((items) =>

@@ -24,21 +24,22 @@ function Dashboard(): ReactElement {
 
   const { user, logout } = useAuth();
 
-  const [pendingDeleteId, setPendingDeleteId] =
-    useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] =
+    useState<{ id: string; revision: number } | null>(null);
 
   const [isDeleting, setIsDeleting] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [deleteError, setDeleteError] = useState("");
   const [logoutError, setLogoutError] = useState("");
   const [creationError, setCreationError] = useState("");
+  const [legacyMessage, setLegacyMessage] = useState("");
 
   const actionsDisabled =
     isMutating || isDeleting || isLoggingOut;
 
   const navigate = useNavigate();
 
-  async function performDelete(id: string): Promise<void> {
+  async function performDelete(id: string, revision: number): Promise<void> {
     if (actionsDisabled) {
       return;
     }
@@ -47,20 +48,24 @@ function Dashboard(): ReactElement {
     setDeleteError("");
 
     try {
-      const success = await deleteNote(id);
+      const success = await deleteNote(id, revision);
 
       if (!success) {
         throw new Error("Unable to delete the note.");
       }
 
-      setPendingDeleteId(null);
+      setPendingDelete(null);
     } catch (error: unknown) {
       if (error instanceof ApiError && error.status === 404) {
-        setPendingDeleteId(null);
+        setPendingDelete(null);
         refreshNotes();
         setDeleteError("This note no longer exists.");
+      } else if (error instanceof ApiError && error.status === 409 && error.message.startsWith("Note revision conflict.")) {
+        setPendingDelete(null);
+        refreshNotes();
+        setDeleteError("This note changed. Review the latest version before deleting again.");
       } else {
-        setPendingDeleteId(id);
+        setPendingDelete({ id, revision });
         setDeleteError(getErrorMessage(error));
       }
     } finally {
@@ -68,7 +73,7 @@ function Dashboard(): ReactElement {
     }
   }
 
-  function handleDelete(id: string): void {
+  function handleDelete(id: string, revision: number): void {
     if (
       actionsDisabled ||
       isLoading ||
@@ -82,7 +87,7 @@ function Dashboard(): ReactElement {
     );
 
     if (confirmed) {
-      void performDelete(id);
+      void performDelete(id, revision);
     }
   }
 
@@ -101,6 +106,30 @@ function Dashboard(): ReactElement {
       }
     } catch (error: unknown) {
       setCreationError(getErrorMessage(error));
+    }
+  }
+
+  function exportLegacyNotes(): void {
+    setLegacyMessage("");
+    if (!window.confirm("Export old browser notes? They may belong to another person who used this browser. Continue only if authorized to access them.")) return;
+    try {
+      const raw = localStorage.getItem("notes-app-demo-notes");
+      if (raw === null) {
+        setLegacyMessage("No legacy browser notes were found.");
+        return;
+      }
+      const url = URL.createObjectURL(new Blob([raw], { type: "application/json" }));
+      try {
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = "legacy-notes-backup.json";
+        link.click();
+        setLegacyMessage("Backup requested. Keep the file private and transfer only notes you own.");
+      } finally {
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+    } catch {
+      setLegacyMessage("Unable to export legacy browser notes.");
     }
   }
 
@@ -137,9 +166,13 @@ function Dashboard(): ReactElement {
         </button>
       </header>
 
+      <p role="status" aria-live="polite">
+        {isLoggingOut ? "Logging out..." : isDeleting ? "Deleting note..." : isMutating ? "Saving note..." : ""}
+      </p>
+
       <section
         className="dashboard-container"
-        aria-busy={isLoading || isDeleting || isLoggingOut}
+        aria-busy={isLoading || actionsDisabled}
       >
         <div className="dashboard-toolbar">
           <div>
@@ -157,6 +190,15 @@ function Dashboard(): ReactElement {
           )}
         </div>
 
+        <details>
+          <summary>Legacy browser notes recovery</summary>
+          <p>Old demo notes are not linked to an account. Export a private backup only if you are authorized to access them.</p>
+          <button type="button" disabled={actionsDisabled} onClick={exportLegacyNotes}>
+            Export legacy notes backup
+          </button>
+          {legacyMessage && <p role="status">{legacyMessage}</p>}
+        </details>
+
         {hasPendingCreation && (
           <div className="form-error" role="alert">
             <p>
@@ -171,7 +213,7 @@ function Dashboard(): ReactElement {
               }
               onClick={() => void handleRetryCreation()}
             >
-              {isMutating ? "Saving..." : "Retry original save"}
+              Retry original save
             </button>
           </div>
         )}
@@ -211,13 +253,13 @@ function Dashboard(): ReactElement {
           <div className="form-error" role="alert">
             <p>{deleteError}</p>
 
-            {pendingDeleteId !== null && !loadError && (
+            {pendingDelete !== null && !loadError && (
               <button
                 type="button"
                 className="delete-button"
                 disabled={actionsDisabled || isLoading}
                 onClick={() =>
-                  void performDelete(pendingDeleteId)
+                  void performDelete(pendingDelete.id, pendingDelete.revision)
                 }
               >
                 {isDeleting ? "Deleting..." : "Retry deletion"}

@@ -1,4 +1,3 @@
-
 import type {
   Request,
   Response,
@@ -114,7 +113,7 @@ export async function getNotes(
       {
         userId: user.id,
         noteCount: notes.length,
-        page: pagination.page,
+        before: result.data.before,
         limit: pagination.limit,
       },
       "User notes retrieved"
@@ -200,7 +199,8 @@ export async function deleteNote(
 
     await noteService.deleteNote(
       noteId,
-      user.auth_id
+      user.auth_id,
+      req.body.revision as number
     );
 
     req.log.info(

@@ -97,8 +97,8 @@ function AuthProvider({
     setError(null);
   }
 
-  async function signup(input: SignupInput): Promise<void> {
-    await authApi.signup(input);
+  function signup(input: SignupInput): Promise<void> {
+    return authApi.signup(input);
   }
 
   async function logout(): Promise<void> {

@@ -20,14 +20,14 @@ export interface UpdateNoteInput {
 }
 
 export interface NotesPagination {
-  page: number;
+  before?: number;
   limit: number;
 }
 
 export interface NotesPage {
   notes: Note[];
   pagination: {
-    page: number;
+    nextCursor: number | null;
     limit: number;
     hasMore: boolean;
   };

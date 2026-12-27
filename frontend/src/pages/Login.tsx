@@ -74,7 +74,10 @@ function Login(): ReactElement {
               id="email"
               type="email"
               value={email}
-              onChange={(event) => setEmail(event.target.value)}
+              onChange={(event) => {
+                setEmail(event.target.value);
+                setError("");
+              }}
               placeholder="you@example.com"
               autoComplete="email"
               required
@@ -89,7 +92,10 @@ function Login(): ReactElement {
               id="password"
               type="password"
               value={password}
-              onChange={(event) => setPassword(event.target.value)}
+              onChange={(event) => {
+                setPassword(event.target.value);
+                setError("");
+              }}
               placeholder="Enter your password"
               autoComplete="current-password"
               required

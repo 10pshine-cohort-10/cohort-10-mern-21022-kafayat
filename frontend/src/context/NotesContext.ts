@@ -22,7 +22,7 @@ export interface NotesContextType {
     revision: number
   ) => Promise<boolean>;
 
-  deleteNote: (id: string) => Promise<boolean>;
+  deleteNote: (id: string, revision: number) => Promise<boolean>;
 }
 
 export const NotesContext = createContext<

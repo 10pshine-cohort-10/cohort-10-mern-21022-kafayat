@@ -5,7 +5,7 @@ import type { Note } from "../types/note";
 interface NoteCardProps {
   note: Note;
   disabled?: boolean;
-  onDelete: (id: string) => void;
+  onDelete: (id: string, revision: number) => void;
 }
 
 function extractPlainText(content: string): string {
@@ -68,7 +68,7 @@ function NoteCard({
             type="button"
             className="delete-button"
             disabled={disabled}
-            onClick={() => onDelete(note.id)}
+            onClick={() => onDelete(note.id, note.revision)}
           >
             Delete
           </button>

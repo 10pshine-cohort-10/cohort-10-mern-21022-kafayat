@@ -12,8 +12,7 @@ import { getNote } from "../api/notes.api";
 import type { Note } from "../types/note";
 import "../styles/editor.css";
 
-type Draft = { title: string; content: string; revision: number };
-const drafts = new Map<string, Draft>();
+import { drafts } from "../utils/noteDrafts";
 
 interface EditorErrors {
   title?: string;
@@ -71,7 +70,6 @@ function EditorForm({
         throw new Error("Unable to recover the previous save.");
       }
 
-      drafts.delete(draftKey);
       navigate("/dashboard");
     } catch (error: unknown) {
       setSaveError(getErrorMessage(error));
@@ -85,7 +83,7 @@ function EditorForm({
   ): Promise<void> {
     event.preventDefault();
 
-    if (isBusy) {
+    if (isBusy || creationPending) {
       return;
     }
 
@@ -142,7 +140,7 @@ function EditorForm({
         );
       }
 
-      drafts.delete(draftKey);
+      if (existingNote) drafts.delete(draftKey);
       navigate("/dashboard");
     } catch (error: unknown) {
       setSaveError(getErrorMessage(error));
@@ -163,7 +161,7 @@ function EditorForm({
           }
         }}
       >
-        ← Back to Dashboard
+        Back to Dashboard
       </Link>
 
       <section className="editor-card">
@@ -179,6 +177,8 @@ function EditorForm({
           }
         }}>Discard draft and return</button>}
 
+
+        <p role="status" aria-live="polite">{isBusy ? "Saving note..." : ""}</p>
 
         <form
           noValidate
