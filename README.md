@@ -408,6 +408,12 @@ the migration database role:
 
 Do not rerun previously applied migrations.
 
+#### Migration 004: backup and rollback
+
+Migration 004 extracts note IDs from stored idempotency response snapshots and permanently drops the `response_data` column. Replays thereafter return the current note or HTTP 410 if deleted, rather than the original snapshot. Before applying it to an existing database, stop application writes, obtain operator approval for snapshot removal, and create a protected full database backup using an authorized backup role. For example, run `pg_dump -h localhost -p 5432 -U postgres -Fc -f pre-004.dump internship_notes_app` and verify the backup by restoring it into a separate test database. Protect the backup because it may contain private note content and password hashes.
+
+The previous application version expects the removed column. Rolling back code alone is not compatible with the migrated schema. If rollback is required, stop writes and restore the verified pre-migration backup into a separate database, validate it with the matching pre-004 application version, and switch over only after operator approval. Changes made after the backup are not automatically preserved; reconcile them before switching. Do not reconstruct historical snapshots from current notes or rerun migration 004. Fresh installations with no existing snapshots do not require a historical-data recovery step.
+
 The runtime role must have the required permissions on
 users, notes and note_creation_requests. It must not own
 the application tables or have schema creation privileges.
@@ -435,7 +441,7 @@ Frontend session identifiers prevent delayed errors from
 invalidating a newer local session.
 
 Simultaneous authentication responses across browser tabs
-remain a known limitation.
+remain a known limitation. A delayed logout response can clear a newer login cookie in another tab, even for a different account. The expected-account header checks the incoming request, not the cookie at response time. Local session guards cannot prevent this browser-level race. Avoid overlapping login and logout across tabs; if affected, sign in again. Server-side session revocation and coordinated authentication are future work.
 
 ### Note creation recovery
 
@@ -469,7 +475,7 @@ Before upgrading a deployment with existing browser notes,
 preserve those records and arrange an explicit, user-approved
 transfer into the appropriate authenticated account.
 
-The dashboard offers an explicit legacy backup export. It downloads the original stored JSON without rendering, importing or deleting it. Only authorized users should export these records; the backup may contain private notes. Users can manually transfer their own notes through the editor, subject to normal validation and quotas. Automatic migration and bulk import are not implemented.
+The authenticated dashboard does not read or export the legacy storage key. Before upgrading, arrange recovery separately with the browser profile owner and the owners of the notes. On shared profiles, do not export the entire storage key unless every affected owner has authorized that export. An authorized operator may use the original demo application or browser storage tools to recover only approved records, keep any backup private, and manually transfer owned notes through the authenticated editor subject to validation and quotas. Do not clear the original storage until recovery has been verified. Automatic migration and bulk import are not implemented.
 
 ### Draft recovery limitations
 

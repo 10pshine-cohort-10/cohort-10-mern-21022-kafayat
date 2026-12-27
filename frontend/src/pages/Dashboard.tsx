@@ -32,7 +32,6 @@ function Dashboard(): ReactElement {
   const [deleteError, setDeleteError] = useState("");
   const [logoutError, setLogoutError] = useState("");
   const [creationError, setCreationError] = useState("");
-  const [legacyMessage, setLegacyMessage] = useState("");
 
   const actionsDisabled =
     isMutating || isDeleting || isLoggingOut;
@@ -109,30 +108,6 @@ function Dashboard(): ReactElement {
     }
   }
 
-  function exportLegacyNotes(): void {
-    setLegacyMessage("");
-    if (!window.confirm("Export old browser notes? They may belong to another person who used this browser. Continue only if authorized to access them.")) return;
-    try {
-      const raw = localStorage.getItem("notes-app-demo-notes");
-      if (raw === null) {
-        setLegacyMessage("No legacy browser notes were found.");
-        return;
-      }
-      const url = URL.createObjectURL(new Blob([raw], { type: "application/json" }));
-      try {
-        const link = document.createElement("a");
-        link.href = url;
-        link.download = "legacy-notes-backup.json";
-        link.click();
-        setLegacyMessage("Backup requested. Keep the file private and transfer only notes you own.");
-      } finally {
-        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-      }
-    } catch {
-      setLegacyMessage("Unable to export legacy browser notes.");
-    }
-  }
-
   async function handleLogout(): Promise<void> {
     if (actionsDisabled) {
       return;
@@ -189,15 +164,6 @@ function Dashboard(): ReactElement {
             </Link>
           )}
         </div>
-
-        <details>
-          <summary>Legacy browser notes recovery</summary>
-          <p>Old demo notes are not linked to an account. Export a private backup only if you are authorized to access them.</p>
-          <button type="button" disabled={actionsDisabled} onClick={exportLegacyNotes}>
-            Export legacy notes backup
-          </button>
-          {legacyMessage && <p role="status">{legacyMessage}</p>}
-        </details>
 
         {hasPendingCreation && (
           <div className="form-error" role="alert">
