@@ -249,6 +249,17 @@ Note creation uses a PostgreSQL transaction and an
 account-row lock to serialize concurrent creation
 requests for the same account.
 
+Each backend process permits at most two simultaneous note
+creation operations per authenticated account. Additional
+concurrent creation requests return HTTP 429 before acquiring
+a note-creation database connection. Clients may retry later.
+
+This in-memory concurrency limit is process-local. Multi-instance
+deployments require shared admission controls or trusted ingress
+throttling for equivalent cross-instance protection.
+The PostgreSQL transaction lock continues to enforce the account
+quota across application instances.
+
 Existing accounts above the quota retain their notes
 but cannot create additional notes until their
 collection falls below the limit.
@@ -369,6 +380,7 @@ Dependent feature branches may be developed before preceding pull requests are m
 - UUID-based account and session protection.
 - Idempotent note creation and in-session save recovery.
 - Per-account note quota and paginated retrieval.
+- Per-account concurrent note creation protection.
 
 ### Planned
 
