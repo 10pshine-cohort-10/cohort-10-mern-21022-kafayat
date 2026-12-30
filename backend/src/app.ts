@@ -1,4 +1,6 @@
-﻿import express, {
+﻿import express from "express";
+
+import type {
   Application,
   Request,
   Response,
@@ -16,7 +18,10 @@ import type {
 
 import logger from "./config/logger";
 import { TRUST_PROXY_HOPS } from "./config/proxy";
+
 import authRoutes from "./routes/auth.routes";
+import noteRoutes from "./routes/note.routes";
+
 import { AppError } from "./utils/app-error";
 
 import {
@@ -101,6 +106,7 @@ app.get(
 );
 
 app.use("/api/auth", authRoutes);
+app.use("/api/notes", noteRoutes);
 
 app.use(notFound);
 app.use(errorHandler);
