@@ -36,6 +36,7 @@ const pool: Pool = new Pool({
   max: 10,
   idleTimeoutMillis: 30000,
   connectionTimeoutMillis: 5000,
+  statement_timeout: 4500,
   query_timeout: 5000,
 });
 

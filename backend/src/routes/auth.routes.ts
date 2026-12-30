@@ -3,6 +3,7 @@ import { Router } from "express";
 import * as authController from "../controllers/auth.controller";
 
 import { authenticate } from "../middleware/auth.middleware";
+import { requireExpectedAccount } from "../middleware/expected-account.middleware";
 
 import { validateBody } from "../middleware/validate.middleware";
 
@@ -34,6 +35,8 @@ router.post(
 
 router.post(
   "/logout",
+  authenticate,
+  requireExpectedAccount,
   authController.logout
 );
 

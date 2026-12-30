@@ -30,7 +30,7 @@ export async function findUserProfileByAuthId(
 ): Promise<User | null> {
   try {
     const result = await pool.query<User>(
-      `SELECT id, name, email, created_at, updated_at
+      `SELECT id, auth_id, name, email, created_at, updated_at
        FROM public.users
        WHERE auth_id = $1`,
       [authId]
@@ -67,7 +67,7 @@ export async function createUser(
       `INSERT INTO public.users
          (name, email, password_hash)
        VALUES ($1, $2, $3)
-       RETURNING id, name, email, created_at, updated_at`,
+       RETURNING id, auth_id, name, email, created_at, updated_at`,
       [
         input.name,
         input.email,

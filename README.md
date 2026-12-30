@@ -132,8 +132,13 @@ The migration creates:
 The schema enforces unique email addresses, valid note ownership, and cascading deletion.
 
 Apply the initial migration only once to a newly created database.
-Apply migration 002 once, using the migration role, before starting the updated authentication backend.
+Apply the remaining migrations once in order before starting the backend.
+```bash
 psql -h localhost -p 5432 -U notes_app_migrator -d internship_notes_app -v ON_ERROR_STOP=1 -f migrations/002_add_user_identity.sql
+psql -h localhost -p 5432 -U notes_app_migrator -d internship_notes_app -v ON_ERROR_STOP=1 -f migrations/003_note_idempotency.sql
+psql -h localhost -p 5432 -U notes_app_migrator -d internship_notes_app -v ON_ERROR_STOP=1 -f migrations/004_minimize_idempotency_data.sql
+psql -h localhost -p 5432 -U notes_app_migrator -d internship_notes_app -v ON_ERROR_STOP=1 -f migrations/005_note_revision.sql
+```
 
 ### 4. Grant runtime permissions
 
@@ -148,6 +153,10 @@ Grant the runtime role the required application permissions:
 ```sql
 GRANT SELECT, INSERT, UPDATE, DELETE
 ON TABLE public.users, public.notes
+TO notes_app_user;
+
+GRANT SELECT, INSERT, UPDATE
+ON TABLE public.note_creation_requests
 TO notes_app_user;
 ```
 
@@ -198,7 +207,7 @@ The frontend runs on http://localhost:5173 by default.
 | --- | --- | --- |
 | POST | /api/auth/signup | No |
 | POST | /api/auth/login | No |
-| POST | /api/auth/logout | No |
+| POST | /api/auth/logout | Yes |
 | GET | /api/auth/me | Yes |
 
 Passwords are hashed using bcrypt before storage.
@@ -225,19 +234,21 @@ All Notes endpoints require authentication.
 - Maximum 100,000 input characters per note body.
 - Default page size: 20 notes.
 - Maximum page size: 50 notes.
-- Valid page numbers: 1 through 1000.
+- Optional `before` cursor: a positive note ID.
 - NUL characters are rejected in titles and content.
 
 Example:
 
-`GET /api/notes?page=1&limit=20`
+`GET /api/notes?limit=20`
 
 The response contains a notes array in `data` and
-pagination metadata in `pagination`, including `page`,
-`limit`, and `hasMore`.
+pagination metadata in `pagination`, including `nextCursor`,
+`limit`, and `hasMore`. Pass `nextCursor` as `before` for the next request.
+The final page returns a null cursor.
 
 Invalid pagination parameters return HTTP 400.
 Creation beyond the account quota returns HTTP 409.
+PUT requests must include the revision returned by the API. A stale revision returns HTTP 409 without overwriting the current note. Reload and reconcile edits before retrying. DELETE requests must include a JSON body containing the confirmed revision. A stale revision returns HTTP 409; review the latest note and confirm deletion again.
 
 Note creation uses a PostgreSQL transaction and an
 account-row lock to serialize concurrent creation
@@ -246,7 +257,7 @@ requests for the same account.
 Each backend process permits at most two simultaneous note
 creation operations per authenticated account. Additional
 concurrent creation requests return HTTP 429 before acquiring
-a note-creation database connection. Clients may retry later.
+a note-creation database connection. Clients may retry later using the original idempotency key.
 
 This in-memory concurrency limit is process-local. Multi-instance
 deployments require shared admission controls or trusted ingress
@@ -259,12 +270,15 @@ but cannot create additional notes until their
 collection falls below the limit.
 
 The quota applies to application-mediated creation.
-Offset pagination may shift when notes are concurrently
-created, updated, or deleted.
+Cursor pagination uses descending immutable note IDs. Deleting earlier records does not shift subsequent pages. This is not a snapshot: newly created notes above the cursor require a refresh.
 
 These limits reduce per-account resource consumption
 but do not replace production request throttling,
 monitoring, or infrastructure capacity controls.
+
+The frontend retrieves successive cursor pages and validates strictly descending IDs.
+Idempotent replays are resolved before checking the creation quota.
+
 ## Security and Deployment Considerations
 
 ### Authentication rate limiting
@@ -349,7 +363,7 @@ Dependent feature branches may be developed before preceding pull requests are m
 - Initial frontend and backend setup.
 - Frontend authentication screens.
 - Notes dashboard and rich-text editor.
-- Temporary client-side note management.
+- Authenticated, server-backed note management.
 - PostgreSQL database integration.
 - Database connection pooling.
 - Initial database schema and migration.
@@ -363,16 +377,108 @@ Dependent feature branches may be developed before preceding pull requests are m
 - Structured logging with Pino.
 - Global exception handling.
 - Authentication rate limiting.
-- Authenticated Notes CRUD APIs.
-- UUID-based note ownership enforcement.
-- Server-side HTML sanitization.
+- Notes CRUD APIs with account-scoped authorization.
+- HTML sanitization for rich-text note content.
+- Frontend and backend REST API integration.
+- Protected frontend routes and session restoration.
+- UUID-based account and session protection.
+- Idempotent note creation and in-session save recovery.
 - Per-account note quota and paginated retrieval.
 - Per-account concurrent note creation protection.
 
 ### Planned
 
 
-- Frontend and backend API integration.
 - Automated backend and frontend testing.
 - SonarQube integration.
 - Additional production security hardening.
+
+## Integration and Security Notes
+
+### Database migrations
+
+Apply the following migrations in numerical order using
+the migration database role:
+
+1. `001_initial_schema.sql`
+2. `002_add_user_identity.sql`
+3. `003_note_idempotency.sql`
+4. `004_minimize_idempotency_data.sql`
+5. `005_note_revision.sql`
+
+Do not rerun previously applied migrations.
+
+#### Migration 004: backup and rollback
+
+Migration 004 extracts note IDs from stored idempotency response snapshots and permanently drops the `response_data` column. Replays thereafter return the current note or HTTP 410 if deleted, rather than the original snapshot. Before applying it to an existing database, stop application writes, obtain operator approval for snapshot removal, and create a protected full database backup using an authorized backup role. For example, run `pg_dump -h localhost -p 5432 -U postgres -Fc -f pre-004.dump internship_notes_app` and verify the backup by restoring it into a separate test database. Protect the backup because it may contain private note content and password hashes.
+
+The previous application version expects the removed column. Rolling back code alone is not compatible with the migrated schema. If rollback is required, stop writes and restore the verified pre-migration backup into a separate database, validate it with the matching pre-004 application version, and switch over only after operator approval. Changes made after the backup are not automatically preserved; reconcile them before switching. Do not reconstruct historical snapshots from current notes or rerun migration 004. Fresh installations with no existing snapshots do not require a historical-data recovery step.
+
+The runtime role must have the required permissions on
+users, notes and note_creation_requests. It must not own
+the application tables or have schema creation privileges.
+
+Database statements have a 4.5-second server-side timeout
+and a 5-second client-side query timeout. These are
+per-statement limits, not a complete transaction deadline.
+
+### Frontend API configuration
+
+The default backend port is 5000.
+
+Set VITE_API_URL in frontend/.env when using a different
+backend port. Restart Vite after changing this value.
+
+### Account isolation
+
+Notes requests and logout require an X-Expected-Account
+header containing the authenticated account UUID.
+
+The backend compares this value against the authenticated
+cookie identity before processing the operation.
+
+Frontend session identifiers prevent delayed errors from
+invalidating a newer local session.
+
+Simultaneous authentication responses across browser tabs
+remain a known limitation. A delayed logout response can clear a newer login cookie in another tab, even for a different account. The expected-account header checks the incoming request, not the cookie at response time. Local session guards cannot prevent this browser-level race. Avoid overlapping login and logout across tabs; if affected, sign in again. Server-side session revocation and coordinated authentication are future work.
+
+### Note creation recovery
+
+POST /api/notes requires a UUID Idempotency-Key header.
+
+Repeated requests with the same account, key and payload
+do not create duplicate notes. Reusing a key with different
+data returns HTTP 409.
+
+A replay returns the existing note's current representation.
+If that note has been deleted, the API returns HTTP 410.
+
+Operation records retain request hashes and note identifiers,
+not copies of note content. Records have no automatic expiration policy. New creations are blocked once an account has 10,000 creation records; existing keys remain replayable. Existing accounts above the limit retain their records.
+
+Pending creation recovery is held in frontend memory.
+Refreshing or closing the tab loses the local operation key.
+Logging out and signing back into the same account in the same tab preserves pending recovery. Users should check their dashboard before
+recreating a note after an uncertain save.
+
+### Legacy browser notes
+
+The previous demo stored notes under the localStorage key
+notes-app-demo-notes.
+
+The authenticated application does not automatically import
+or delete these records because their account ownership
+cannot be verified.
+
+Before upgrading a deployment with existing browser notes,
+preserve those records and arrange an explicit, user-approved
+transfer into the appropriate authenticated account.
+
+The authenticated dashboard does not read or export the legacy storage key. Before upgrading, arrange recovery separately with the browser profile owner and the owners of the notes. On shared profiles, do not export the entire storage key unless every affected owner has authorized that export. An authorized operator may use the original demo application or browser storage tools to recover only approved records, keep any backup private, and manually transfer owned notes through the authenticated editor subject to validation and quotas. Do not clear the original storage until recovery has been verified. Automatic migration and bulk import are not implemented.
+
+### Draft recovery limitations
+
+Unsaved editor drafts and pending creation keys are held in tab memory, scoped to the account UUID. Reopen the same note (or new-note editor) after signing in again to recover a draft. Refreshing or closing the tab loses this memory. It is not a security boundary against scripts running in the same origin. An older draft retains its original revision; copy changes before discarding and reopening the latest note.
+
+Successful creation recovery from either the dashboard or editor clears the matching saved draft. Delayed responses from an unmounted provider leave recovery available for the active session to retry using the original key.

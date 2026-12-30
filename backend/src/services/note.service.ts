@@ -1,4 +1,4 @@
-
+import { createHash } from "node:crypto";
 import sanitizeHtml from "sanitize-html";
 
 import * as noteRepository from "../repositories/note.repository";
@@ -51,13 +51,23 @@ function sanitizeContent(content: string): string {
 
 export async function createNote(
   authId: string,
-  input: CreateNoteInput
+  input: CreateNoteInput,
+  idempotencyKey: string
 ): Promise<Note> {
   try {
-    const note = await noteRepository.createNote(authId, {
-      title: input.title,
-      content: sanitizeContent(input.content),
-    });
+    const requestHash = createHash("sha256")
+      .update(JSON.stringify([input.title, input.content]))
+      .digest("hex");
+
+    const note = await noteRepository.createNote(
+      authId,
+      {
+        title: input.title,
+        content: sanitizeContent(input.content),
+      },
+      idempotencyKey,
+      requestHash
+    );
 
     if (!note) {
       throw new AppError("Authentication required.", 401);
@@ -115,10 +125,14 @@ export async function updateNote(
       {
         title: input.title,
         content: sanitizeContent(input.content),
+        revision: input.revision,
       }
     );
 
     if (!note) {
+      if (await noteRepository.findNoteById(noteId, authId)) {
+        throw new AppError("Note revision conflict. Reload the note before saving.", 409);
+      }
       throw new AppError("Note not found.", 404);
     }
 
@@ -130,15 +144,20 @@ export async function updateNote(
 
 export async function deleteNote(
   noteId: number,
-  authId: string
+  authId: string,
+  revision: number
 ): Promise<void> {
   try {
     const deleted = await noteRepository.deleteNote(
       noteId,
-      authId
+      authId,
+      revision
     );
 
     if (!deleted) {
+      if (await noteRepository.findNoteById(noteId, authId)) {
+        throw new AppError("Note revision conflict. Reload the note before deleting.", 409);
+      }
       throw new AppError("Note not found.", 404);
     }
   } catch (error: unknown) {

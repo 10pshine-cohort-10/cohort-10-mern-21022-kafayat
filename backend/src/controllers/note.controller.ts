@@ -1,4 +1,3 @@
-
 import type {
   Request,
   Response,
@@ -52,9 +51,22 @@ export async function createNote(
     const user = getAuthenticatedUser(req);
     const input: CreateNoteInput = req.body;
 
+    const idempotencyKey = req.get("Idempotency-Key");
+
+    const uuidPattern =
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+    if (!idempotencyKey || !uuidPattern.test(idempotencyKey)) {
+      throw new AppError(
+        "A valid idempotency key is required.",
+        400
+      );
+    }
+
     const note = await noteService.createNote(
       user.auth_id,
-      input
+      input,
+      idempotencyKey
     );
 
     req.log.info(
@@ -101,7 +113,7 @@ export async function getNotes(
       {
         userId: user.id,
         noteCount: notes.length,
-        page: pagination.page,
+        before: result.data.before,
         limit: pagination.limit,
       },
       "User notes retrieved"
@@ -187,7 +199,8 @@ export async function deleteNote(
 
     await noteService.deleteNote(
       noteId,
-      user.auth_id
+      user.auth_id,
+      req.body.revision as number
     );
 
     req.log.info(

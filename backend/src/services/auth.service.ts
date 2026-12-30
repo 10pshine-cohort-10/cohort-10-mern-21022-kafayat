@@ -106,6 +106,7 @@ export async function login(
 
     const publicUser: User = {
       id: user.id,
+      auth_id: user.auth_id,
       name: user.name,
       email: user.email,
       created_at: user.created_at,

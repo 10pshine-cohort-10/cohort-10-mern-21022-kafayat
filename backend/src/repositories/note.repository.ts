@@ -4,9 +4,9 @@ import type { PoolClient } from "pg";
 
 import {
   MAX_NOTES_PER_ACCOUNT,
+  MAX_CREATION_RECORDS_PER_ACCOUNT,
   MAX_CONCURRENT_NOTE_CREATIONS,
 } from "../config/notes";
-
 import { AppError } from "../utils/app-error";
 
 import type {
@@ -21,7 +21,9 @@ const activeCreations = new Map<string, number>();
 
 export async function createNote(
   authId: string,
-  input: CreateNoteInput
+  input: CreateNoteInput,
+  idempotencyKey: string,
+  requestHash: string
 ): Promise<Note | null> {
   const activeCount = activeCreations.get(authId) ?? 0;
 
@@ -40,23 +42,88 @@ export async function createNote(
   try {
     client = await pool.connect();
 
-    await client.query(
-      "BEGIN ISOLATION LEVEL READ COMMITTED"
-    );
+    await client.query("BEGIN ISOLATION LEVEL READ COMMITTED");
 
-    const userResult = await client.query<{ id: number }>(
-      `SELECT id
-       FROM public.users
-       WHERE auth_id = $1
-       FOR NO KEY UPDATE`,
+    const owner = await client.query<{ id: number }>(
+      `SELECT id FROM public.users
+       WHERE auth_id = $1 FOR NO KEY UPDATE`,
       [authId]
     );
 
-    const user = userResult.rows[0];
+    const user = owner.rows[0];
 
     if (!user) {
       await client.query("ROLLBACK");
       return null;
+    }
+
+    await client.query(
+      `INSERT INTO public.note_creation_requests
+       (auth_id, idempotency_key, request_hash)
+       VALUES ($1, $2, $3)
+       ON CONFLICT (auth_id, idempotency_key)
+       DO NOTHING`,
+      [authId, idempotencyKey, requestHash]
+    );
+
+    const operations = await client.query<{
+      request_hash: string;
+      note_id: number | null;
+    }>(
+      `SELECT request_hash, note_id
+       FROM public.note_creation_requests
+       WHERE auth_id = $1 AND idempotency_key = $2
+       FOR UPDATE`,
+      [authId, idempotencyKey]
+    );
+
+    const operation = operations.rows[0];
+
+    if (!operation) {
+      throw new Error("Creation operation not found.");
+    }
+
+    if (operation.request_hash !== requestHash) {
+      throw new AppError(
+        "Idempotency key already used with different data.",
+        409
+      );
+    }
+
+    if (operation.note_id !== null) {
+      const existing = await client.query<Note>(
+        `SELECT id, user_id, title, content,
+                created_at, updated_at, revision
+         FROM public.notes
+         WHERE id = $1
+           AND user_id = (
+             SELECT id FROM public.users
+             WHERE auth_id = $2
+           )`,
+        [operation.note_id, authId]
+      );
+
+      const previous = existing.rows[0];
+
+      if (!previous) {
+        throw new AppError(
+          "The previously created note no longer exists.",
+          410
+        );
+      }
+
+      await client.query("COMMIT");
+
+      return previous;
+    }
+
+    const ledger = await client.query<{ count: number }>(
+      `SELECT COUNT(*)::integer AS count FROM public.note_creation_requests
+       WHERE auth_id = $1`, [authId]
+    );
+    if (!ledger.rows[0]) throw new Error("Unable to determine creation record count.");
+    if (ledger.rows[0].count > MAX_CREATION_RECORDS_PER_ACCOUNT) {
+      throw new AppError("Account creation history limit reached.", 409);
     }
 
     const countResult = await client.query<{ count: number }>(
@@ -80,18 +147,27 @@ export async function createNote(
     }
 
     const result = await client.query<Note>(
-      `INSERT INTO public.notes (user_id, title, content)
-       VALUES ($1, $2, $3)
+      `INSERT INTO public.notes
+       (user_id, title, content)
+       SELECT id, $2, $3 FROM public.users
+       WHERE auth_id = $1
        RETURNING id, user_id, title, content,
-                 created_at, updated_at`,
-      [user.id, input.title, input.content]
+                 created_at, updated_at, revision`,
+      [authId, input.title, input.content]
     );
 
     const note = result.rows[0];
 
     if (!note) {
-      throw new Error("Note creation returned no result.");
+      throw new AppError("Authentication required.", 401);
     }
+
+    await client.query(
+      `UPDATE public.note_creation_requests
+       SET note_id = $3
+       WHERE auth_id = $1 AND idempotency_key = $2`,
+      [authId, idempotencyKey, note.id]
+    );
 
     await client.query("COMMIT");
 
@@ -127,29 +203,31 @@ export async function findNotesByAuthId(
   pagination: NotesPagination
 ): Promise<NotesPage> {
   try {
-    const { page, limit } = pagination;
-    const offset = (page - 1) * limit;
+    const { before, limit } = pagination;
 
     const result = await pool.query<Note>(
       `SELECT id, user_id, title, content,
-              created_at, updated_at
+              created_at, updated_at, revision
        FROM public.notes
        WHERE user_id = (
          SELECT id
          FROM public.users
          WHERE auth_id = $1
        )
-       ORDER BY updated_at DESC, id DESC
-       LIMIT $2 OFFSET $3`,
-      [authId, limit + 1, offset]
+       AND ($3::integer IS NULL OR id < $3::integer)
+       ORDER BY id DESC
+       LIMIT $2`,
+      [authId, limit + 1, before ?? null]
     );
 
+    const notes = result.rows.slice(0, limit);
+    const hasMore = result.rows.length > limit;
     return {
-      notes: result.rows.slice(0, limit),
+      notes,
       pagination: {
-        page,
+        nextCursor: hasMore ? notes[notes.length - 1]!.id : null,
         limit,
-        hasMore: result.rows.length > limit,
+        hasMore,
       },
     };
   } catch (error: unknown) {
@@ -164,7 +242,7 @@ export async function findNoteById(
   try {
     const result = await pool.query<Note>(
       `SELECT id, user_id, title, content,
-              created_at, updated_at
+              created_at, updated_at, revision
        FROM public.notes
        WHERE id = $1
          AND user_id = (
@@ -191,8 +269,9 @@ export async function updateNote(
       `UPDATE public.notes
        SET title = $3,
            content = $4,
-           updated_at = CURRENT_TIMESTAMP
-       WHERE id = $1
+           updated_at = CURRENT_TIMESTAMP,
+           revision = revision + 1
+       WHERE id = $1 AND revision = $5
          AND user_id = (
            SELECT id
            FROM public.users
@@ -200,8 +279,8 @@ export async function updateNote(
            FOR SHARE
          )
        RETURNING id, user_id, title, content,
-                 created_at, updated_at`,
-      [noteId, authId, input.title, input.content]
+                 created_at, updated_at, revision`,
+      [noteId, authId, input.title, input.content, input.revision]
     );
 
     return result.rows[0] ?? null;
@@ -212,19 +291,20 @@ export async function updateNote(
 
 export async function deleteNote(
   noteId: number,
-  authId: string
+  authId: string,
+  revision: number
 ): Promise<boolean> {
   try {
     const result = await pool.query(
       `DELETE FROM public.notes
-       WHERE id = $1
+       WHERE id = $1 AND revision = $3
          AND user_id = (
            SELECT id
            FROM public.users
            WHERE auth_id = $2
            FOR SHARE
          )`,
-      [noteId, authId]
+      [noteId, authId, revision]
     );
 
     return (result.rowCount ?? 0) > 0;
