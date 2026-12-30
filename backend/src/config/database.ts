@@ -1,4 +1,5 @@
 import { Pool } from "pg";
+import logger from "./logger";
 
 const requiredVariables: string[] = [
   "DB_HOST",
@@ -18,7 +19,11 @@ for (const variable of requiredVariables) {
 
 const port: number = Number(process.env.DB_PORT);
 
-if (!Number.isInteger(port) || port < 1 || port > 65535) {
+if (
+  !Number.isInteger(port) ||
+  port < 1 ||
+  port > 65535
+) {
   throw new Error("Invalid database port.");
 }
 
@@ -31,11 +36,15 @@ const pool: Pool = new Pool({
   max: 10,
   idleTimeoutMillis: 30000,
   connectionTimeoutMillis: 5000,
+  statement_timeout: 4500,
   query_timeout: 5000,
 });
 
 pool.on("error", (error: Error): void => {
-  console.error("Unexpected database pool error:", error);
+  logger.error(
+    { errorName: error.name },
+    "Unexpected database pool error"
+  );
 });
 
 export default pool;

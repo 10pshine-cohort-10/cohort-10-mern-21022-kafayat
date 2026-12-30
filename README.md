@@ -1,4 +1,4 @@
-# Notes App
+﻿# Notes App
 
 A full-stack notes management application designed to allow authenticated users to create, edit, and delete personal notes.
 
@@ -8,6 +8,10 @@ A full-stack notes management application designed to allow authenticated users 
 - Backend: Node.js, Express, TypeScript
 - Database: PostgreSQL
 - Database Driver: node-postgres (pg)
+- Authentication: JWT and bcrypt
+- Validation: Zod
+- Logging: Pino
+- Rate Limiting: Express Rate Limit
 - Version Control: Git and GitHub
 
 ## Prerequisites
@@ -87,13 +91,27 @@ DB_PORT=5432
 DB_NAME=internship_notes_app
 DB_USER=notes_app_user
 DB_PASSWORD=your_database_password
+
+JWT_SECRET=your_secure_jwt_secret
+FRONTEND_URL=http://localhost:5173
+NODE_ENV=development
 ```
 
-Replace the placeholder password with the password assigned to `notes_app_user`.
+Replace the database password placeholder with the password assigned to `notes_app_user`.
+
+Generate a cryptographically random JWT signing secret:
+
+```bash
+node -e "console.log(require('node:crypto').randomBytes(64).toString('hex'))"
+```
+
+Copy the generated value into `JWT_SECRET` in the `.env` file.
+
+The JWT secret must contain at least 32 UTF-8 bytes and must not be the example placeholder. The application rejects missing or invalid secrets during startup.
 
 Only runtime database credentials should be used in the backend configuration.
 
-Never commit the `.env` file or actual database credentials.
+Never commit the `.env` file, actual database credentials, or JWT signing secrets.
 
 ### 3. Apply the database migration
 
@@ -114,6 +132,13 @@ The migration creates:
 The schema enforces unique email addresses, valid note ownership, and cascading deletion.
 
 Apply the initial migration only once to a newly created database.
+Apply the remaining migrations once in order before starting the backend.
+```bash
+psql -h localhost -p 5432 -U notes_app_migrator -d internship_notes_app -v ON_ERROR_STOP=1 -f migrations/002_add_user_identity.sql
+psql -h localhost -p 5432 -U notes_app_migrator -d internship_notes_app -v ON_ERROR_STOP=1 -f migrations/003_note_idempotency.sql
+psql -h localhost -p 5432 -U notes_app_migrator -d internship_notes_app -v ON_ERROR_STOP=1 -f migrations/004_minimize_idempotency_data.sql
+psql -h localhost -p 5432 -U notes_app_migrator -d internship_notes_app -v ON_ERROR_STOP=1 -f migrations/005_note_revision.sql
+```
 
 ### 4. Grant runtime permissions
 
@@ -128,6 +153,10 @@ Grant the runtime role the required application permissions:
 ```sql
 GRANT SELECT, INSERT, UPDATE, DELETE
 ON TABLE public.users, public.notes
+TO notes_app_user;
+
+GRANT SELECT, INSERT, UPDATE
+ON TABLE public.note_creation_requests
 TO notes_app_user;
 ```
 
@@ -145,7 +174,7 @@ After completing the database setup, run the following command inside the backen
 npm run dev
 ```
 
-Expected output:
+Expected startup log messages:
 
 ```text
 PostgreSQL connected successfully
@@ -153,6 +182,8 @@ Server running on port 5000
 ```
 
 The backend verifies database connectivity before accepting HTTP requests. If the database connection or startup query fails, the application terminates with a nonzero exit code.
+
+The startup connectivity check does not verify all required schema objects or runtime permissions. Complete the migration and permission setup before serving application traffic.
 
 The database pool enforces a five-second connection timeout and a five-second client-side query timeout.
 
@@ -170,6 +201,132 @@ npm run dev
 
 The frontend runs on http://localhost:5173 by default.
 
+## Authentication API
+
+| Method | Endpoint | Authentication required |
+| --- | --- | --- |
+| POST | /api/auth/signup | No |
+| POST | /api/auth/login | No |
+| POST | /api/auth/logout | Yes |
+| GET | /api/auth/me | Yes |
+
+Passwords are hashed using bcrypt before storage.
+
+Successful login sets an HttpOnly authentication cookie containing a signed JWT. Authentication tokens expire after one hour.
+
+
+## Notes API
+
+All Notes endpoints require authentication.
+
+| Method | Endpoint | Description |
+| --- | --- | --- |
+| POST | /api/notes | Create a note |
+| GET | /api/notes | List notes with pagination |
+| GET | /api/notes/:id | Retrieve a note |
+| PUT | /api/notes/:id | Update a note |
+| DELETE | /api/notes/:id | Delete a note |
+
+### Resource limits
+
+- Maximum 100 notes per account.
+- Maximum 255 characters per note title.
+- Maximum 100,000 input characters per note body.
+- Default page size: 20 notes.
+- Maximum page size: 50 notes.
+- Valid page numbers: 1 through 1000.
+- NUL characters are rejected in titles and content.
+
+Example:
+
+`GET /api/notes?page=1&limit=20`
+
+The response contains a notes array in `data` and
+pagination metadata in `pagination`, including `page`,
+`limit`, and `hasMore`.
+
+Invalid pagination parameters return HTTP 400.
+Creation beyond the account quota returns HTTP 409.
+PUT requests must include the revision returned by the API. A stale revision returns HTTP 409 without overwriting the current note. Reload and reconcile edits before retrying.
+
+Note creation uses a PostgreSQL transaction and an
+account-row lock to serialize concurrent creation
+requests for the same account.
+
+Existing accounts above the quota retain their notes
+but cannot create additional notes until their
+collection falls below the limit.
+
+The quota applies to application-mediated creation.
+Offset pagination may shift when notes are concurrently
+created or deleted. Updates no longer change traversal order (descending immutable note ID).
+
+These limits reduce per-account resource consumption
+but do not replace production request throttling,
+monitoring, or infrastructure capacity controls.
+
+The frontend retrieves successive pages and deduplicates note IDs.
+Idempotent replays are resolved before checking the creation quota.
+
+## Security and Deployment Considerations
+
+### Authentication rate limiting
+
+Authentication endpoints enforce the following per-client-IP limits:
+
+- Login: 10 requests per 15 minutes.
+- Signup: 5 requests per hour.
+
+Requests exceeding these limits receive HTTP 429.
+
+The current implementation uses an in-memory rate-limit store suitable for single-process development. Counters reset when the application restarts.
+
+Multi-instance deployments should configure a shared rate-limit store or appropriate trusted ingress controls. Reverse-proxy deployments must configure trusted proxy handling correctly before relying on client-IP rate limiting.
+TRUST_PROXY_HOPS defaults to 0 for direct connections. Configure it only when the deployment topology guarantees the expected number of trusted proxy hops and prevents clients from bypassing trusted proxies or spoofing forwarding headers.
+
+Incorrect proxy trust can cause shared rate-limit quotas or allow clients to spoof their source IP.
+### JWT identity continuity
+
+JWT subjects contain randomly generated authentication UUIDs rather than integer database IDs.
+
+Authentication middleware resolves the UUID to an existing user before granting access. Integer IDs remain in use for database relationships.
+
+Reassigning an integer ID to another account does not transfer the previous account's authentication UUID.
+
+Authentication UUIDs must not be reassigned between accounts. Signing-key rotation remains necessary when restoring compromised authentication state or invalidating existing sessions.
+
+Legacy integer-subject tokens are rejected by the updated backend, requiring users to log in again.
+
+### Email ownership verification
+
+Signup validates email format but does not verify mailbox ownership.
+
+Email verification and account recovery are not currently implemented and remain future security enhancements.
+
+### Account enumeration
+
+Duplicate signup requests return HTTP 409 to provide registration feedback.
+
+This behavior reveals whether a normalized email address is registered. It is a current usability and security trade-off that should be reconsidered for deployments requiring account-membership privacy.
+
+Login failures use a generic error message.
+
+### Session logout
+
+Logout clears the browser authentication cookie.
+
+The current stateless JWT implementation does not revoke independently retained copies of authentication tokens. Such tokens remain valid until expiration or signing-key invalidation.
+
+Server-side session revocation is a potential future security enhancement.
+
+### Production cookies and CORS
+
+Production deployments must use HTTPS and set `NODE_ENV=production`.
+
+Configure `FRONTEND_URL` to the exact trusted frontend origin.
+
+The authentication cookie uses `SameSite=Strict`. Deploy the frontend and backend in a compatible same-site topology.
+
 ## Build
 
 Run the following command inside the respective frontend or backend directory:
@@ -181,10 +338,12 @@ npm run build
 ## Git Workflow
 
 - `main`: Stable application.
-- `develop`: Planned integration branch.
+- Dependent feature branches target main in the mentor-reviewed merge order.
 - `feature/*`: Individual feature development branches.
 
 Feature branches require CodeRabbit and mentor reviews before merging into the designated target branch.
+
+Dependent feature branches may be developed before preceding pull requests are merged. Their dependencies and required merge order must be documented.
 
 ## Project Status
 
@@ -193,7 +352,7 @@ Feature branches require CodeRabbit and mentor reviews before merging into the d
 - Initial frontend and backend setup.
 - Frontend authentication screens.
 - Notes dashboard and rich-text editor.
-- Temporary client-side note management.
+- Authenticated, server-backed note management.
 - PostgreSQL database integration.
 - Database connection pooling.
 - Initial database schema and migration.
@@ -201,13 +360,176 @@ Feature branches require CodeRabbit and mentor reviews before merging into the d
 - Database connection and query timeouts.
 - Separation of migration and runtime database roles.
 - Restricted runtime database permissions.
+- Backend authentication and authorization.
+- Password hashing and JWT cookie authentication.
+- Authentication request validation.
+- Structured logging with Pino.
+- Global exception handling.
+- Authentication rate limiting.
+- Notes CRUD APIs with account-scoped authorization.
+- HTML sanitization for rich-text note content.
+- Frontend and backend REST API integration.
+- Protected frontend routes and session restoration.
+- UUID-based account and session protection.
+- Idempotent note creation and in-session save recovery.
+- Per-account note quota and paginated retrieval.
+- Automated backend and frontend testing.
+- SonarQube static analysis and coverage integration.
 
 ### Planned
 
-- Backend authentication and authorization.
-- Notes CRUD APIs.
-- Frontend and backend API integration.
-- Structured logging with Pino.
-- Global exception handling.
-- Automated backend and frontend testing.
-- SonarQube integration.
+
+- Additional production security hardening.
+
+## Integration and Security Notes
+
+### Database migrations
+
+Apply the following migrations in numerical order using
+the migration database role:
+
+1. `001_initial_schema.sql`
+2. `002_add_user_identity.sql`
+3. `003_note_idempotency.sql`
+4. `004_minimize_idempotency_data.sql`
+5. `005_note_revision.sql`
+
+Do not rerun previously applied migrations.
+
+The runtime role must have the required permissions on
+users, notes and note_creation_requests. It must not own
+the application tables or have schema creation privileges.
+
+Database statements have a 4.5-second server-side timeout
+and a 5-second client-side query timeout. These are
+per-statement limits, not a complete transaction deadline.
+
+### Frontend API configuration
+
+The default backend port is 5000.
+
+Set VITE_API_URL in frontend/.env when using a different
+backend port. Restart Vite after changing this value.
+
+### Account isolation
+
+Notes requests and logout require an X-Expected-Account
+header containing the authenticated account UUID.
+
+The backend compares this value against the authenticated
+cookie identity before processing the operation.
+
+Frontend session identifiers prevent delayed errors from
+invalidating a newer local session.
+
+Simultaneous authentication responses across browser tabs
+remain a known limitation.
+
+### Note creation recovery
+
+POST /api/notes requires a UUID Idempotency-Key header.
+
+Repeated requests with the same account, key and payload
+do not create duplicate notes. Reusing a key with different
+data returns HTTP 409.
+
+A replay returns the existing note's current representation.
+If that note has been deleted, the API returns HTTP 410.
+
+Operation records retain request hashes and note identifiers,
+not copies of note content. Records have no automatic expiration policy. New creations are blocked once an account has 10,000 creation records; existing keys remain replayable. Existing accounts above the limit retain their records.
+
+Pending creation recovery is held in frontend memory.
+Reloading the browser or ending the session loses the local
+operation key. Users should check their dashboard before
+recreating a note after an uncertain save.
+
+### Legacy browser notes
+
+The previous demo stored notes under the localStorage key
+notes-app-demo-notes.
+
+The authenticated application does not automatically import
+or delete these records because their account ownership
+cannot be verified.
+
+Before upgrading a deployment with existing browser notes,
+preserve those records and arrange an explicit, user-approved
+transfer into the appropriate authenticated account.
+
+Automatic legacy note migration is not implemented.
+
+### Draft recovery limitations
+
+Unsaved editor drafts and pending creation keys are held in tab memory, scoped to the account UUID. Reopen the same note (or new-note editor) after signing in again to recover a draft. Refreshing or closing the tab loses this memory. It is not a security boundary against scripts running in the same origin. An older draft retains its original revision; copy changes before discarding and reopening the latest note.
+
+
+## Automated Testing
+
+Backend: Mocha, Chai, Sinon and Supertest.
+Frontend: Jest and React Testing Library.
+
+Configure the dedicated test database before running tests.
+
+Commands from the repository root:
+
+    npm --prefix backend run test:coverage
+    npm --prefix frontend run test:coverage
+
+See [Backend testing](backend/test/README.md) and
+[Frontend testing](frontend/test/README.md).
+
+## SonarQube Integration
+
+Prerequisites:
+
+- SonarQube Community Build running on localhost:9000.
+- Java 21 and Node.js 24.
+- Configured backend test database.
+- SonarQube project key: internship-notes-app.
+- Valid Project Analysis Token.
+
+Set SONAR_TOKEN in the current PowerShell environment.
+Never commit or share the token.
+
+Run from the repository root:
+
+    powershell -NoProfile -ExecutionPolicy Bypass -File scripts/sonar-analysis.ps1
+
+The script generates coverage, normalizes LCOV paths
+and submits the analysis.
+
+Remove the token afterward:
+
+    Remove-Item Env:SONAR_TOKEN -ErrorAction SilentlyContinue
+
+Review the Quality Gate at:
+
+http://localhost:9000/dashboard?id=internship-notes-app
+
+### Verified Quality Baseline
+
+Recorded on December 20, 2026.
+
+| Metric | Result |
+| --- | --- |
+| Backend tests | 38 passed |
+| Frontend tests | 31 passed |
+| Overall coverage | 87.8% |
+| Security issues | 0 |
+| Reliability issues | 0 |
+| Maintainability issues | 0 |
+| Duplication | 0.0% |
+| Quality Gate | Passed |
+
+All 43 initially reported issues were resolved.
+
+### Limitations
+
+- Analysis covers application source and test directories.
+- Community Build provides limited security analysis.
+- Dependency analysis was skipped.
+- The embedded database is for evaluation only.
+- Automated CI analysis is not implemented.
+- Zero reported issues does not guarantee secure software.
+

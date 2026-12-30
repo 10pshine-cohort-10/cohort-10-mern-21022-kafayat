@@ -19,10 +19,7 @@ function ThemeToggle(): ReactElement {
   const [theme, setTheme] = useState<Theme>(loadTheme);
 
   useEffect((): void => {
-    document.documentElement.setAttribute(
-      "data-theme",
-      theme
-    );
+    document.documentElement.dataset.theme = theme;
 
     try {
       localStorage.setItem("theme", theme);

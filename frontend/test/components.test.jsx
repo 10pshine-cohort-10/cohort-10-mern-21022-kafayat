@@ -1,0 +1,14 @@
+import { render, screen, fireEvent } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import ThemeToggle from '../src/components/ThemeToggle';
+import NoteCard from '../src/components/NoteCard';
+import RichTextEditor from '../src/components/RichTextEditor';
+const mockRun = jest.fn();
+const mockChain = { focus:()=>mockChain, toggleBold:()=>mockChain,toggleItalic:()=>mockChain,toggleStrike:()=>mockChain,toggleHeading:()=>mockChain,toggleBulletList:()=>mockChain,toggleOrderedList:()=>mockChain,undo:()=>mockChain,redo:()=>mockChain,run:mockRun };
+const mockEditor = {chain:()=>mockChain,setOptions:jest.fn(),setEditable:jest.fn(),isDestroyed:false};
+jest.mock('@tiptap/react',()=>({useEditor:()=>mockEditor,EditorContent:()=> <div>Editor widget</div>}));
+jest.mock('@tiptap/starter-kit',()=>({__esModule:true,default:{}}));
+test('toggles and persists theme',()=>{render(<ThemeToggle/>);fireEvent.click(screen.getByRole('button',{name:'Switch to dark mode'}));expect(localStorage.getItem('theme')).toBe('dark');expect(document.documentElement).toHaveAttribute('data-theme','dark');});
+test('restores dark theme',()=>{localStorage.setItem('theme','dark');render(<ThemeToggle/>);expect(screen.getByRole('button',{name:'Switch to light mode'})).toBeInTheDocument();});
+test('renders plain text and disables note actions',()=>{const onDelete=jest.fn();render(<MemoryRouter><NoteCard disabled note={{id:'1',title:'Title',content:'<p>One<br>Two</p><p>Three</p>',updatedAt:'2026-01-01'}} onDelete={onDelete}/></MemoryRouter>);expect(screen.getByText('One Two Three')).toBeInTheDocument();expect(screen.getByRole('link',{name:'Edit'})).toHaveAttribute('aria-disabled','true');expect(screen.getByRole('button',{name:'Delete'})).toBeDisabled();fireEvent.click(screen.getByRole('button',{name:'Delete'}));expect(onDelete).not.toHaveBeenCalled();});
+test('dispatches toolbar commands and updates accessibility',()=>{const view=render(<RichTextEditor content="" onChange={jest.fn()} invalid describedBy="error"/>);mockRun.mockClear();for(const name of ['Bold','Italic','Strike','H1','H2','Bullet List','Numbered List','Undo','Redo'])fireEvent.click(screen.getByRole('button',{name}));expect(mockRun).toHaveBeenCalledTimes(9);expect(mockEditor.setOptions).toHaveBeenCalledWith({editorProps:{attributes:expect.objectContaining({'aria-invalid':'true','aria-describedby':'error'})}});view.rerender(<RichTextEditor content="" onChange={jest.fn()} disabled/>);expect(mockEditor.setEditable).toHaveBeenLastCalledWith(false,false);expect(screen.getByRole('button',{name:'Bold'})).toBeDisabled();});

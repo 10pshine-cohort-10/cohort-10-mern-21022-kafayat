@@ -1,331 +1,285 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import type { ReactElement, ReactNode } from "react";
 
 import { NotesContext } from "./NotesContext";
-import { mockNotes } from "../data/mockNotes";
+import { useAuth } from "../hooks/useAuth";
+import * as notesApi from "../api/notes.api";
+import { ApiError, getErrorMessage } from "../api/client";
 import type { Note } from "../types/note";
+
+type Pending = { title: string; content: string; key: string };
+const pendingByAccount = new Map<string, Pending>();
 
 interface NotesProviderProps {
   children: ReactNode;
 }
 
-interface StorageState {
-  notes: Note[];
-  error: string | null;
-  canReset: boolean;
-}
-
-type NotesOperation = (notes: Note[]) => Note[];
-
-const STORAGE_KEY: string = "notes-app-demo-notes";
-const LOCK_NAME: string = "notes-app-storage-lock";
-
-class InvalidNotesError extends Error {
-  constructor() {
-    super("Stored notes contain invalid data.");
-    this.name = "InvalidNotesError";
-  }
-}
-
-function isNote(value: unknown): value is Note {
-  if (typeof value !== "object" || value === null) {
-    return false;
-  }
-
-  const note = value as Record<string, unknown>;
-
-  return (
-    typeof note.id === "string" &&
-    typeof note.title === "string" &&
-    typeof note.content === "string" &&
-    typeof note.createdAt === "string" &&
-    typeof note.updatedAt === "string"
-  );
-}
-
-function readNotes(): Note[] {
-  const savedNotes: string | null =
-    localStorage.getItem(STORAGE_KEY);
-
-  if (savedNotes === null) {
-    return mockNotes;
-  }
-
-  let parsedNotes: unknown;
-
-  try {
-    parsedNotes = JSON.parse(savedNotes);
-  } catch {
-    throw new InvalidNotesError();
-  }
-
-  if (
-    !Array.isArray(parsedNotes) ||
-    !parsedNotes.every(isNote)
-  ) {
-    throw new InvalidNotesError();
-  }
-
-  return parsedNotes;
-}
-
-function loadStorageState(): StorageState {
-  try {
-    return {
-      notes: readNotes(),
-      error: null,
-      canReset: false,
-    };
-  } catch (error: unknown) {
-    console.error("Failed to load notes:", error);
-
-    const isInvalid: boolean =
-      error instanceof InvalidNotesError;
-
-    return {
-      notes: [],
-      error: isInvalid
-        ? "Stored notes are invalid. Reset storage to recover."
-        : "Unable to access notes storage.",
-      canReset: isInvalid,
-    };
-  }
-}
-
 function NotesProvider({
   children,
-}: NotesProviderProps): ReactElement {
-  const [storageState, setStorageState] =
-    useState<StorageState>(loadStorageState);
+}: Readonly<NotesProviderProps>): ReactElement {
+  const { user, sessionId, expireSession } = useAuth();
+  const authId = user?.auth_id ?? "";
 
-  const [persistenceError, setPersistenceError] =
-    useState<string | null>(null);
+  const [notes, setNotes] = useState<Note[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const [isMutating, setIsMutating] = useState(false);
+  const [hasPendingCreation, setHasPendingCreation] =
+    useState(() => pendingByAccount.has(authId));
+
+  const active = useRef(false);
+  const busy = useRef(false);
+  const loading = useRef(true);
+
+  const creationAttempt = useRef<{
+    title: string;
+    content: string;
+    key: string;
+  } | null>(pendingByAccount.get(authId) ?? null);
 
   useEffect(() => {
-    function synchronizeNotes(): void {
-      const latestState: StorageState =
-        loadStorageState();
+    active.current = true;
 
-      setStorageState((previousState: StorageState) =>
-        latestState.error
-          ? {
-              ...latestState,
-              notes: previousState.notes,
-            }
-          : latestState
-      );
-    }
-
-    function handleStorage(event: StorageEvent): void {
-      if (
-        event.key !== STORAGE_KEY &&
-        event.key !== null
-      ) {
-        return;
-      }
-
-      synchronizeNotes();
-    }
-
-    window.addEventListener("storage", handleStorage);
-
-    synchronizeNotes();
-
-    return (): void => {
-      window.removeEventListener(
-        "storage",
-        handleStorage
-      );
+    return () => {
+      active.current = false;
     };
   }, []);
 
-  function reportStorageError(error: unknown): void {
-    if (error instanceof InvalidNotesError) {
-      setStorageState((previousState: StorageState) => ({
-        ...previousState,
-        error:
-          "Stored notes are invalid. Reset storage to recover.",
-        canReset: true,
-      }));
-    }
-  }
+  useEffect(() => {
+    const controller = new AbortController();
+    loading.current = true;
 
-  async function persistChange(
-    operation: NotesOperation
-  ): Promise<boolean> {
-    try {
-      if (!navigator.locks) {
-        throw new Error(
-          "Safe storage locking is unavailable."
+    async function loadNotes(): Promise<void> {
+      try {
+        const result = await notesApi.getNotes(
+          authId,
+          controller.signal
         );
+
+        if (!controller.signal.aborted) {
+          setNotes(result);
+          setLoadError(null);
+        }
+      } catch (error: unknown) {
+        if (controller.signal.aborted) {
+          return;
+        }
+
+        if (
+          error instanceof ApiError &&
+          (error.status === 401 || error.status === 409)
+        ) {
+          expireSession(authId, sessionId ?? "");
+        } else {
+          setLoadError(getErrorMessage(error));
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          loading.current = false;
+          setIsLoading(false);
+        }
+      }
+    }
+
+    void loadNotes();
+
+    return () => controller.abort();
+  }, [attempt, authId, sessionId, expireSession]);
+
+  const refreshNotes = useCallback((): void => {
+    if (busy.current || loading.current) {
+      return;
+    }
+
+    loading.current = true;
+    setIsLoading(true);
+    setLoadError(null);
+    setAttempt((previous) => previous + 1);
+  }, []);
+
+  const mutate = useCallback(async (
+    operation: () => Promise<void>
+  ): Promise<boolean> => {
+    if (
+      !active.current ||
+      busy.current ||
+      loading.current
+    ) {
+      throw new Error(
+        "Another notes operation is in progress."
+      );
+    }
+
+    busy.current = true;
+    setIsMutating(true);
+
+    try {
+      await operation();
+      return active.current;
+    } catch (error: unknown) {
+      if (
+        active.current &&
+        error instanceof ApiError &&
+        (
+          error.status === 401 ||
+          (
+            error.status === 409 &&
+            error.message.startsWith(
+              "The active account has changed."
+            )
+          )
+        )
+      ) {
+        expireSession(authId, sessionId ?? "");
       }
 
-      await navigator.locks.request(
-        LOCK_NAME,
-        (): void => {
-          const latestNotes: Note[] = readNotes();
+      throw error;
+    } finally {
+      busy.current = false;
 
-          const updatedNotes: Note[] =
-            operation(latestNotes);
-
-          localStorage.setItem(
-            STORAGE_KEY,
-            JSON.stringify(updatedNotes)
-          );
-
-          setStorageState({
-            notes: updatedNotes,
-            error: null,
-            canReset: false,
-          });
-        }
-      );
-
-      setPersistenceError(null);
-      return true;
-    } catch (error: unknown) {
-      console.error("Failed to persist notes:", error);
-
-      reportStorageError(error);
-
-      setPersistenceError(
-        "Changes could not be saved. Please try again."
-      );
-
-      return false;
-    }
-  }
-
-  async function resetStorage(): Promise<boolean> {
-    try {
-      if (!navigator.locks) {
-        throw new Error(
-          "Safe storage locking is unavailable."
-        );
+      if (active.current) {
+        setIsMutating(false);
       }
-
-      await navigator.locks.request(
-        LOCK_NAME,
-        (): void => {
-          let recoveredNotes: Note[];
-
-          try {
-            recoveredNotes = readNotes();
-          } catch (error: unknown) {
-            if (!(error instanceof InvalidNotesError)) {
-              throw error;
-            }
-
-            localStorage.setItem(
-              STORAGE_KEY,
-              JSON.stringify([])
-            );
-
-            recoveredNotes = [];
-          }
-
-          setStorageState({
-            notes: recoveredNotes,
-            error: null,
-            canReset: false,
-          });
-        }
-      );
-
-      return true;
-    } catch (error: unknown) {
-      console.error("Failed to reset storage:", error);
-
-      setPersistenceError(
-        "Unable to reset notes storage. Please try again."
-      );
-
-      return false;
     }
-  }
+  }, [authId, sessionId, expireSession]);
 
-  async function addNote(
+  const addNote = useCallback(async (
     title: string,
     content: string
-  ): Promise<boolean> {
-    try {
-      const timestamp: string =
-        new Date().toISOString();
+  ): Promise<boolean> => {
+    return mutate(async () => {
+      const previous = creationAttempt.current;
 
-      const newNote: Note = {
-        id: crypto.randomUUID(),
+      if (
+        previous &&
+        (
+          previous.title !== title ||
+          previous.content !== content
+        )
+      ) {
+        throw new Error(
+          "A previous save is unresolved. Retry with the original title and content."
+        );
+      }
+
+      const pending = previous ?? {
         title,
         content,
-        createdAt: timestamp,
-        updatedAt: timestamp,
+        key: crypto.randomUUID(),
       };
 
-      return await persistChange(
-        (latestNotes: Note[]) => [
-          newNote,
-          ...latestNotes,
-        ]
-      );
-    } catch (error: unknown) {
-      console.error("Failed to create note:", error);
+      creationAttempt.current = pending;
+      pendingByAccount.set(authId, pending);
+      setHasPendingCreation(true);
 
-      setPersistenceError(
-        "Unable to create the note. Please try again."
-      );
+      try {
+        const note = await notesApi.createNote(
+          authId,
+          title,
+          content,
+          pending.key
+        );
 
-      return false;
-    }
-  }
-
-  async function updateNote(
-    id: string,
-    title: string,
-    content: string
-  ): Promise<boolean> {
-    return persistChange(
-      (latestNotes: Note[]) => {
-        if (!latestNotes.some((note) => note.id === id)) {
-          throw new Error("Note no longer exists.");
+        creationAttempt.current = null;
+        pendingByAccount.delete(authId);
+        if (active.current) {
+          setHasPendingCreation(false);
         }
 
-        return latestNotes.map((note: Note) =>
-          note.id === id
-            ? {
-                ...note,
-                title,
-                content,
-                updatedAt: new Date().toISOString(),
-              }
-            : note
+        if (active.current) {
+          setNotes((items) => [
+            note,
+            ...items.filter(
+              (item) => item.id !== note.id
+            ),
+          ]);
+        }
+      } catch (error: unknown) {
+        if (
+          error instanceof ApiError &&
+          (
+            [400, 410, 413, 415, 422].includes(error.status) ||
+            (error.status === 409 &&
+              ["Maximum of 100 notes per account reached.", "Account creation history limit reached."].includes(error.message))
+          )
+        ) {
+          creationAttempt.current = null;
+        pendingByAccount.delete(authId);
+
+          if (active.current) {
+            setHasPendingCreation(false);
+          }
+        }
+
+        throw error;
+      }
+    });
+  }, [mutate, authId]);
+
+  const retryCreation = useCallback(async (): Promise<boolean> => {
+    const pending = creationAttempt.current;
+
+    if (!pending) {
+      return false;
+    }
+
+    return addNote(pending.title, pending.content);
+  }, [addNote]);
+
+  const updateNote = useCallback(async (
+    id: string,
+    title: string,
+    content: string,
+    revision: number
+  ): Promise<boolean> => {
+    return mutate(async () => {
+      const note = await notesApi.updateNote(
+        authId,
+        id,
+        title,
+        content,
+        revision
+      );
+
+      if (active.current) {
+        setNotes((items) => [
+          note,
+          ...items.filter((item) => item.id !== id),
+        ]);
+      }
+    });
+  }, [mutate, authId]);
+
+  const deleteNote = useCallback(async (
+    id: string
+  ): Promise<boolean> => {
+    return mutate(async () => {
+      await notesApi.deleteNote(authId, id);
+
+      if (active.current) {
+        setNotes((items) =>
+          items.filter((note) => note.id !== id)
         );
       }
-    );
-  }
+    });
+  }, [mutate, authId]);
 
-  async function deleteNote(
-    id: string
-  ): Promise<boolean> {
-    return persistChange(
-      (latestNotes: Note[]) =>
-        latestNotes.filter(
-          (note: Note) => note.id !== id
-        )
-    );
-  }
-
-  return (
-    <NotesContext.Provider
-      value={{
-        notes: storageState.notes,
-        storageError: storageState.error,
-        canResetStorage: storageState.canReset,
-        persistenceError,
-        resetStorage,
+  const value = useMemo(() => ({
+        notes,
+        isLoading,
+        loadError,
+        isMutating,
+        hasPendingCreation,
+        retryCreation,
+        refreshNotes,
         addNote,
         updateNote,
         deleteNote,
-      }}
-    >
+  }), [notes, isLoading, loadError, isMutating, hasPendingCreation, retryCreation, refreshNotes, addNote, updateNote, deleteNote]);
+
+  return (
+    <NotesContext.Provider value={value}>
       {children}
     </NotesContext.Provider>
   );

@@ -17,7 +17,7 @@ function RichTextEditor({
   invalid = false,
   describedBy,
   disabled = false,
-}: RichTextEditorProps): ReactElement {
+}: Readonly<RichTextEditorProps>): ReactElement {
   const editor = useEditor({
     extensions: [StarterKit],
     content,
